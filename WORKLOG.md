@@ -1224,5 +1224,5 @@ unlogged loop session between 3 and now.)
   `adb06055` (sha256 `804e68e0b6fb843d` x64 GUI, `755dff3543946f13` x64
   Console, `1ebe2d2116aa9f01` Win32 GUI, `99802a25af8c608a` Win32 Console);
   the previous x64 pair is `bin/*.7d6bc796.bak`, and both capabilities JSON
-  files were regenerated. `Documents\Design\Coding\AutoHotkeyin` was not
+  files were regenerated. `Documents\Design\Coding\AutoHotkey\bin` was not
   touched.
