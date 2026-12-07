@@ -276,8 +276,10 @@ md_func(ProcessWaitClose, (In, String, Process), (In_Opt, Float64, Timeout), (Re
 md_func_x(ProcessExist, ProcessExist, UInt32, md_arg_none)
 #endif
 
+#ifdef CONFIG_REGEX
 md_func(RegExMatch, (In, Variant, Haystack), (In, String, Needle), (Out_Opt, Object, Match), (In_Opt, Int32, StartingPos), (Ret, Int32, FoundPos))
 md_func(RegExReplace, (In, Variant, Haystack), (In, String, Needle), (In_Opt, Variant, Replacement), (Out_Opt, Int32, Count), (In_Opt, Int32, Limit), (In_Opt, Int32, StartingPos), (Ret, Variant, RetVal))
+#endif
 
 md_func(Reload, md_arg_none)
 

@@ -1555,6 +1555,7 @@ LRESULT CALLBACK DialogMessageHookProc(int nCode, WPARAM wParam, LPARAM lParam)
 bool TranslateInputMessage(MSG &msg)
 {
 	HWND target_window;
+#ifdef CONFIG_GUI
 	auto pgui = GuiType::FindGuiParent(msg.hwnd);
 	if (pgui)
 	{
@@ -1692,6 +1693,9 @@ bool TranslateInputMessage(MSG &msg)
 			target_window = pgui->mHwnd;
 	}
 	else
+#else
+	const bool pgui = false; // No Gui in this build; only the main window and standard dialogs remain.
+#endif
 		target_window = GetAncestor(msg.hwnd, GA_ROOT);
 	
 	if (target_window == g_hWnd)

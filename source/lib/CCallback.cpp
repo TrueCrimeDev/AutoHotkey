@@ -209,15 +209,18 @@ UINT64 CALLBACK RegisterCallbackCStub(UINT_PTR *params, char *address) // Used b
 				{
 					param[param_count] = (ExprTokenType *)_alloca(sizeof(ExprTokenType));
 #ifdef _WIN64
-					if (param_count < 4 && (arg_type[param_count].type == MdType::Float32 || arg_type[param_count].type == MdType::Float64))
+					// The native argument slot, which differs from param_count when slot 0
+					// holds the hidden pointer to a returned struct.
+					auto slot = next_param - params;
+					if (slot < 4 && (arg_type[param_count].type == MdType::Float32 || arg_type[param_count].type == MdType::Float64))
 					{
-						// The first four floating-point parameters are passed via xmm0-3,
+						// The first four argument slots pass floating-point values via xmm0-3,
 						// which the ASM stub has saved at params[-2..-5] (-1 is the return address).
 						param[param_count]->symbol = SYM_FLOAT;
 						if (arg_type[param_count].type == MdType::Float64)
-							param[param_count]->value_double = *(double*)(params - (param_count + 2));
+							param[param_count]->value_double = *(double*)(params - (slot + 2));
 						else
-							param[param_count]->value_double = *(float*)(params - (param_count + 2));
+							param[param_count]->value_double = *(float*)(params - (slot + 2));
 						continue;
 					}
 #endif
