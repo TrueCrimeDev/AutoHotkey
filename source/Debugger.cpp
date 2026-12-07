@@ -28,10 +28,6 @@ freely, without restriction.
 #define U4T(s) CStringUTF8FromTChar(s).GetString()
 
 #include <ws2tcpip.h>
-#if defined(_MSC_VER)
-	#include <wspiapi.h> // MSVC: backward-compat shim for getaddrinfo() on Win2K and earlier.
-#endif
-// mingw/gcc: <ws2tcpip.h> above already provides getaddrinfo/freeaddrinfo natively; the Wspiapi shim isn't linked.
 #include <stdarg.h>
 
 Debugger g_Debugger;
@@ -154,7 +150,18 @@ Line *Debugger::FindFirstLineForBreakpoint(int file_index, UINT line_no)
 			if (!mod_has_file)
 				continue;
 		}
-		if (auto line = FindFirstLineForBreakpoint(file_index, line_no, func.mJumpToLine))
+		// After the script loads, a function's parameter default initializers precede mJumpToLine.
+		// SetBreakpointForLineGroup() handles these only if mLineNumber matches the chosen line,
+		// and it never does if mJumpToLine is chosen.  Arrow functions need not be considered
+		// because the outer expression line would have been chosen already.
+		Line *line = func.mJumpToLine->mPrevLine;
+		if (line->mFileIndex == file_index && line->mLineNumber > line_no)
+		{
+			// Breakpoint seems to be outside the function, so don't shift it in.
+			// This also avoids shifting it to an initializer, which might not execute.
+			return best_line && best_line->mLineNumber < line->mLineNumber ? best_line : nullptr;
+		}
+		if (line = FindFirstLineForBreakpoint(file_index, line_no, line))
 		{
 			if (line->mLineNumber == line_no)
 				return line;
@@ -229,8 +236,7 @@ void Debugger::SetBreakpointForLineGroup(Line *line, Breakpoint *bp)
 	{
 		auto &func = *g_script.mFuncs.mItem[i];
 		auto fl = func.mJumpToLine;
-		// Fat arrow functions are either removed from the main line list or come after the
-		// line which contains them, in which case our caller would have found the latter.
+		// This handles arrow functions within the expression on the caller-supplied line.
 		if (fl->mLineNumber == line_no && fl->mFileIndex == file_no && func.mIsFuncExpression == FuncDefFatArrow)
 			fl->mBreakpoint = bp;
 		// After the script loads, a function's parameter default initializers precede mJumpToLine.
@@ -3667,9 +3673,11 @@ LPTSTR Var::ObjectToText(LPTSTR aName, LPTSTR aBuf, int aBufSize)
 {
 	LPTSTR aBuf_orig = aBuf;
 	aBuf += sntprintf(aBuf, aBufSize, _T("%s: %s object"), aName, mObject->Type());
+#ifdef CONFIG_COM
 	if (ComObject *cobj = dynamic_cast<ComObject *>(mObject))
 		aBuf += sntprintf(aBuf, BUF_SPACE_REMAINING, _T(" {wrapper: 0x%IX, vt: 0x%04hX, value: 0x%I64X}"), cobj, cobj->mVarType, cobj->mVal64);
 	else
+#endif
 		aBuf += sntprintf(aBuf, BUF_SPACE_REMAINING, _T(" {address: 0x%IX}"), mObject);
 	return aBuf;
 }
