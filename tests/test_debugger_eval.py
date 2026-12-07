@@ -153,6 +153,16 @@ class DebuggerEval(unittest.TestCase):
         # The script is still paused and usable after failures.
         self.assertEqual(decoded(self.eval_value("b")), "42")
 
+    def test_breakpoint_set_after_eval_defines_a_function(self):
+        # Upstream 153ec986 (alpha.40) reads mJumpToLine->mPrevLine of every function
+        # when it looks for a breakpoint line; a function made by eval must survive that.
+        self.assertEqual(decoded(self.eval_value("((x) => x * 2)(4)")), "8")
+        self.eval_value("evalFn := (y) => y + 1")
+        for line in (1, BREAK_LINE):
+            response = self.session.command(f"breakpoint_set -t line -n {line}")
+            self.assertEqual(response.get("command"), "breakpoint_set", ET.tostring(response))
+        self.assertEqual(decoded(self.eval_value("b")), "42")
+
     def test_script_finishes_normally_after_eval(self):
         self.eval_value("b")
         response = self.session.command("run")
