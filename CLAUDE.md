@@ -454,9 +454,9 @@ DBGp commands: `run`, `step_into`, `step_over`, `breakpoint_set`, `property_get`
 # Current State & Open Items (updated 2026-12-07)
 
 - Target language version: `2.1-alpha.40+Console`, based on the upstream tag
-  `v2.1-alpha.40` (`9d0f7605`, released 2026-12-06), merged as `80957d1e` on
-  the local branch `m1/upstream-alpha40` (not pushed as of 2026-12-07); the
-  version string followed in `adb06055`. Release notes for alpha.21-40 are
+  `v2.1-alpha.40` (`9d0f7605`, released 2026-12-06), merged as `80957d1e`
+  (PR #43, branch `m1/upstream-alpha40`); the version string followed in
+  `adb06055`. Release notes for alpha.21-40 are
   in `docs/alpha/`. How each alpha merged, the regressions it brought and
   the fork's fixes are in WORKLOG Sessions 17-22 and 25.
 - Always verify the actual executable's `--version` and hash; `bin/` may be
@@ -474,7 +474,8 @@ DBGp commands: `run`, `step_into`, `step_over`, `breakpoint_set`, `property_get`
   `AutoHotkeyx.sln` has upstream's dynamic UCRT and `Release(installer)`
   configuration. `source/libx64call/x64stub.s` (mingw) is a hand port of
   `x64stub.asm` and must follow any change to it, as it did for alpha.40's
-  float-callback fix (`2ac6bb1f`); only CI builds it.
+  float-callback fix (`2ac6bb1f`); only CI builds it
+  (run 47909340196 on PR #43 passed its `build-mingw` job).
 - Every upstream report in `docs/upstream/` is resolved upstream. Alpha.39
   closed AutoHotkey/AutoHotkey #371-#381 (filed there by mistake on
   2026-11-12), so the struct, DllCall and module fixes the fork carried are

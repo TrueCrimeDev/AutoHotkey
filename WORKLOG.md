@@ -1226,3 +1226,7 @@ unlogged loop session between 3 and now.)
   the previous x64 pair is `bin/*.7d6bc796.bak`, and both capabilities JSON
   files were regenerated. `Documents\Design\Coding\AutoHotkey\bin` was not
   touched.
+- Pushed as PR #43. CI run 47909340196 on `74541508` passed every build
+  (MSVC x64 and Win32, mingw x64, the first build of the `x64stub.s` port),
+  test and debugger-clients job; release and badge skipped, as on any
+  non-tag run.
