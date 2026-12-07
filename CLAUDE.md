@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-A native AutoHotkey `2.1-alpha.39+Console` fork. The engine supplies shell
+A native AutoHotkey `2.1-alpha.40+Console` fork. The engine supplies shell
 commands, structured diagnostics, Eval, JSON, Inspect, ProcessPipe, source
 introspection, coverage, and an MCP server. The TypeScript debugger integrations
 under `debugger-tool/` are separate consumers of the engine's DBGp protocol.
@@ -223,7 +223,9 @@ It returns an Array of `{File, Number, Text}` objects, one per parsed line;
 comments and blank lines are skipped. `Text` is the engine's rendering of the
 parsed line, not the raw source: trailing comments are dropped, and
 `for line in lines {` comes back as `For line in lines` plus a separate `{`
-entry with the same `Number`. Those brace entries count toward `Range`, and
+entry with the same `Number`. Since alpha.40 (upstream `55d6c753`) the brace
+that opens a function comes back as `Name(…) {` instead of `{`. Those brace
+entries count toward `Range`, and
 since alpha.39 (upstream `1c1994e1`) function bodies are
 separate line lists: a range around a line inside a function stops at that
 function's own braces, and one outside a function skips over its body. A
@@ -449,21 +451,31 @@ DBGp commands: `run`, `step_into`, `step_over`, `breakpoint_set`, `property_get`
 
 ---
 
-# Current State & Open Items (updated 2026-11-16)
+# Current State & Open Items (updated 2026-12-07)
 
-- Target language version: `2.1-alpha.39+Console`, based on the upstream tag
-  `v2.1-alpha.39` (`768d9bdc`, released 2026-11-14), merged as `ca5b713b`
-  (PR #39); the version string followed in `560b1f7e` (PR #40). Release notes
-  for alpha.21-39 are in `docs/alpha/`. How each alpha merged, the
-  regressions it brought and the fork's fixes are in WORKLOG Sessions 17-22.
+- Target language version: `2.1-alpha.40+Console`, based on the upstream tag
+  `v2.1-alpha.40` (`9d0f7605`, released 2026-12-06), merged as `80957d1e`
+  (PR #43, branch `m1/upstream-alpha40`); the version string followed in
+  `adb06055`. Release notes for alpha.21-40 are
+  in `docs/alpha/`. How each alpha merged, the regressions it brought and
+  the fork's fixes are in WORKLOG Sessions 17-22 and 25.
 - Always verify the actual executable's `--version` and hash; `bin/` may be
-  stale. Since 2026-11-16 all four `bin/AutoHotkey{64,32}{,Console}.exe` are
-  the local MSVC build of `7d6bc796` (alpha.39 plus the fork's 2026-11-16
-  work: `/Headless` answering dialogs, DBGp `eval` and the fixes below).
-  The only older engines kept are x64 pairs: `bin/*.be8ecff3.bak` (before
-  `/Headless` dialogs and `eval`), `bin/*.560b1f7e.bak` (alpha.39 as merged)
-  and `bin/*.a6763d81.bak` (alpha.38). `bin/archive/` still holds the
-  alpha.30-era builds.
+  stale. Since 2026-12-07 all four `bin/AutoHotkey{64,32}{,Console}.exe` are
+  the local MSVC build of `adb06055` (alpha.40). The only older engines kept
+  are x64 pairs: `bin/*.7d6bc796.bak` (alpha.39 with the fork's 2026-11-16
+  work), `bin/*.be8ecff3.bak` (before `/Headless` dialogs and `eval`),
+  `bin/*.560b1f7e.bak` (alpha.39 as merged) and `bin/*.a6763d81.bak`
+  (alpha.38). `bin/archive/` still holds the alpha.30-era builds.
+- Left out of the alpha.40 merge: upstream's installer packaging
+  (`packaging/`, the `help` and `UX` submodules,
+  `.github/workflows/packaging.yml`, which would run on this fork's tags).
+  The `NO_*` feature switches in `source/config.h` came in, but CMake
+  defines none of them and still links the CRT statically; only
+  `AutoHotkeyx.sln` has upstream's dynamic UCRT and `Release(installer)`
+  configuration. `source/libx64call/x64stub.s` (mingw) is a hand port of
+  `x64stub.asm` and must follow any change to it, as it did for alpha.40's
+  float-callback fix (`2ac6bb1f`); only CI builds it
+  (run 47909340196 on PR #43 passed its `build-mingw` job).
 - Every upstream report in `docs/upstream/` is resolved upstream. Alpha.39
   closed AutoHotkey/AutoHotkey #371-#381 (filed there by mistake on
   2026-11-12), so the struct, DllCall and module fixes the fork carried are
@@ -531,6 +543,11 @@ Open items:
   `headlessDialogs`. Pinned by `tests/test_runtime_regressions.py`
   `test_headless_dialogs_*` (the previous engine blocks until the timeout).
   Still open: a `Gui` opens and keeps the script running under `/Headless`.
+- [x] FIXED 2026-12-07 (`d5a83a86`): `Hotstring("options")` with an invalid
+  option (alpha.40's validation, upstream `3bcf273d`) returned `FAIL`, which
+  is 0 and so success for an `FResult`: the call returned and the error
+  surfaced on a later line. It returns `FR_FAIL` now. Pinned by
+  `qa/tests/test_alpha40.ahk` section 4.
 - [ ] Faster tree-sitter path: build `tree-sitter-ahk.wasm` + `web-tree-sitter`
   for in-process, incremental parsing in a Node host. Needs the grammar
   **source**: only `bin/tree-sitter-ahk.dll` (loaded by `source/ts_api.cpp:41`
@@ -588,7 +605,8 @@ skipped, as on any non-tag run) and are marked [x] below with how they were veri
   guards the parameter count at 31 before expanding 64-bit parameters to two
   four-byte slots, so 16 `Int64` parameters give 32 slots and the generated
   `add esp, imm8` wraps to -128. Raised by Copilot on PR #32; from source,
-  not reproduced (needs the Win32 engine). Upstream code.
+  not reproduced (needs the Win32 engine). Upstream code; the guard is
+  unchanged in alpha.40 (`source/lib/CCallback.cpp:409`).
 - [x] FIXED upstream 2026-10-25 (`2cdf79a6`, alpha.37): `NumGet(buf, "")` and
   `NumPut({}, 123, buf)` read or wrote a pointer-sized integer instead of
   throwing (Copilot, PR #32; reproduced on alpha.35 and alpha.36). Both now

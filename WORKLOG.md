@@ -1173,3 +1173,60 @@ unlogged loop session between 3 and now.)
   `7d6bc796` (sha256 `65a317ec18dd5b6c` x64 GUI, `5c9a9eaad02712ce` x64
   Console, `42caf0f1259a83a3` Win32 GUI, `5e8a37e77f4ab1a3` Win32 Console);
   the previous x64 pair is `bin/*.be8ecff3.bak`.
+
+### Session 25 (2026-12-07) — upstream v2.1-alpha.40 merge
+
+- Merged the `v2.1-alpha.40` tag (`9d0f7605`, released 2026-12-06 per the
+  upstream docs' ChangeLog) on `m1/upstream-alpha40` as `80957d1e`, branched
+  from `alpha` at `48212642`: 43 commits after `768d9bdc`, including the
+  v2.0.32 and v2.0.33 merges. `upstream/alpha` is at the tag. Not pushed.
+- Left out: `packaging/`, the `help` and `packaging/content/UX` submodules,
+  `.gitmodules` and `.github/workflows/packaging.yml` (it triggers on `v*`
+  tags, which this fork pushes, and checks the submodules out over SSH), and
+  the issue-template change. The `.sln`/`.vcxproj` changes (dynamic UCRT,
+  `Release(installer)`, `ws2_32`) came in; CMake needed none (it already
+  links `ws2_32`, defines no `NO_*` switch and keeps the static CRT).
+- Conflicts: `error.cpp` keeps the fork's `GetLine` call in `ShowError`
+  (upstream's `fc33ad17` uses `FindFirstLineForErrorBox` under
+  `CONFIG_DEBUGGER`; the fork's already walks function bodies);
+  `Debugger.cpp` takes upstream's removal of `wspiapi.h`; `config.h`,
+  `functions.h`, `script_object.cpp` and `stdafx.h` keep both sides.
+- `2ac6bb1f` changes `x64stub.asm` (xmm0-3 saved below the return address,
+  `rax` copied to `xmm0`, 8*9 frame) and `RegisterCallbackCStub` reads
+  `params[-2..-5]`. The mingw build assembles the fork's own
+  `x64stub.s`, which the merge did not touch and which would have left the
+  C stub reading garbage; ported by hand in the merge commit. No local mingw
+  toolchain, so CI is its first build.
+- Each changelog item was probed on `7d6bc796` and the merge build. No
+  difference through the fork's stderr report for the re-throw line
+  (`fc33ad17`) or the function-name brace (`55d6c753`); the latter shows in
+  `_ScriptGetLines` text (`Outer(…) {`). Float callbacks showed no
+  difference through `DllCall`, which mirrors float arguments in the integer
+  registers; a machine-code thunk that loads only xmm0/xmm1 gives 0.0 on
+  alpha.39 and the right values on alpha.40. The module fix needs the
+  importing module to run first (created last). On alpha.39 the RegEx
+  regression also rejected U+FBFF, not only U+FC00..U+FFFF.
+- **Upstream bug found and fixed** (`d5a83a86`): `Hotstring("RndChars")`
+  returned normally and its "Invalid option." error surfaced on a later
+  line, because `3bcf273d` returns `FAIL` (0) from an `FResult` function.
+  `FR_FAIL` now.
+- `adb06055`: version string to `2.1-alpha.40+Console` in the same files as
+  `560b1f7e`, and `qa/tests/test_alpha40.ahk` (6 sections, 8 asserts, 7 on
+  Win32). Seven fail on `7d6bc796` (run from a copy with `#Requires`
+  lowered). Not pinned: breakpoints on default initializers, `#SuspendExempt`
+  in an import, the hotstring `S` option, `A_IsAdmin`, `#Include *resource`.
+- `Hotstring("NoMouse")` (function form) now throws; only `#Hotstring
+  NoMouse` is valid. A line starting with `!t ? ...` after a ternary line is
+  a syntax error on both engines (taken as a continuation); not new.
+- On `adb06055`: gate 18/18 on x64 and Win32 (qa 1072/1072 and 1071/1071
+  across 23 files), `check_all` 121/121, `conformance_native.py` 60/60, hook
+  tests 171/171. All four `bin/AutoHotkey{64,32}{,Console}.exe` hold
+  `adb06055` (sha256 `804e68e0b6fb843d` x64 GUI, `755dff3543946f13` x64
+  Console, `1ebe2d2116aa9f01` Win32 GUI, `99802a25af8c608a` Win32 Console);
+  the previous x64 pair is `bin/*.7d6bc796.bak`, and both capabilities JSON
+  files were regenerated. `Documents\Design\Coding\AutoHotkey\bin` was not
+  touched.
+- Pushed as PR #43. CI run 47909340196 on `74541508` passed every build
+  (MSVC x64 and Win32, mingw x64, the first build of the `x64stub.s` port),
+  test and debugger-clients job; release and badge skipped, as on any
+  non-tag run.
