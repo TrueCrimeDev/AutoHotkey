@@ -548,6 +548,15 @@ Open items:
   is 0 and so success for an `FResult`: the call returned and the error
   surfaced on a later line. It returns `FR_FAIL` now. Pinned by
   `qa/tests/test_alpha40.ahk` section 4.
+- [x] FIXED 2026-12-08 (`574ae173`, `5ef7cf91`; review of PR #43): on x64 a
+  struct over 8 bytes is returned through a hidden pointer in the first
+  argument slot, and two places ignored it (upstream code, the same in
+  alpha.40). A `CallbackCreate` callback read float parameter N from xmmN
+  instead of its slot's register, and `DllCall` copied its stack arguments
+  from parameter 4 on, dropping the fourth. Pinned by
+  `qa/tests/test_alpha40.ahk` section 7 (both asserts fail on `adb06055`).
+  The same commit guards code for upstream's `NO_GUI`, `NO_GUI_ADV` and
+  `NO_REGEX` switches, which no CMake build defines, so those are untested.
 - [ ] Faster tree-sitter path: build `tree-sitter-ahk.wasm` + `web-tree-sitter`
   for in-process, incremental parsing in a Node host. Needs the grammar
   **source**: only `bin/tree-sitter-ahk.dll` (loaded by `source/ts_api.cpp:41`

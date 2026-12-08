@@ -766,8 +766,11 @@ FResult GuiControlType::LV_SetImageList(UINT_PTR aImageListID, optl<int> aIconTy
 	return OK;
 }
 
+#endif // CONFIG_GUI_ADV
 
 
+
+// Used by the Gui's DPI handling, so not part of CONFIG_GUI_ADV.
 void GuiControlType::RescaleListViewColumns(int aNumerator, int aDenominator)
 {
 	if (ListView_GetView(hwnd) != LV_VIEW_DETAILS)
@@ -779,5 +782,4 @@ void GuiControlType::RescaleListViewColumns(int aNumerator, int aDenominator)
 
 
 
-#endif // CONFIG_GUI_ADV
 #endif // CONFIG_GUI
