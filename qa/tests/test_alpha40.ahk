@@ -140,4 +140,34 @@ r := RunSnippet(Lines(
     "Print(_ScriptGetLines(A_LineFile, 5, 1)[1].Text)"))
 Assert.eq(r.code " " r.out, "0 1`n{`n", "a function's opening brace line shows the function name")
 
+; 7. Fork fixes for a returned struct over 8 bytes on x64, where the caller
+;    passes a hidden pointer to it in the first argument slot (raised in
+;    review of fork PR #43; both are upstream code, the same in the tag).
+;    a) DllCall copied the stack arguments from parameter 4 on, though only
+;       three parameters had gone in registers, so the fourth was dropped.
+;    b) A callback read float parameter N from xmmN instead of from the
+;       register of its argument slot, N + 1.
+; OLD (adb06055, x64): 11|22|33|55|<garbage>; <garbage>|0.0|2.25...|3.5.
+r := RunSnippet(Lines(
+    "struct Pair {",
+    "    a : Float64",
+    "    b : Float64",
+    "}",
+    "cb := CallbackCreate((a, b, c, d, e) => (Print(a '|' b '|' c '|' d '|' e), Pair(a, e)), , [Int64, Int64, Int64, Int64, Int64, Pair])",
+    "res := DllCall(cb, Int64, 11, Int64, 22, Int64, 33, Int64, 44, Int64, 55, Pair)",
+    "Print(res.a '|' res.b)"))
+Assert.eq(r.code " " r.out, "0 11|22|33|44|55`n11.0|55.0`n", "DllCall passes every argument when it returns a struct over 8 bytes")
+r := RunSnippet(Lines(
+    "struct Pair {",
+    "    a : Float64",
+    "    b : Float64",
+    "}",
+    "cb := CallbackCreate((a, b, c, d) => (Print(a '|' b '|' c '|' d), Pair(a + b, c + d)), , [Float64, Float32, Float64, Float64, Pair])",
+    "res := DllCall(cb, Float64, 1.5, Float32, 2.25, Float64, 3.5, Float64, 4.75, Pair)",
+    "Print(res.a '|' res.b)",
+    "cb := CallbackCreate((i, f) => (Print(i '|' f), Pair(i, f)), , [Int32, Float64, Pair])",
+    "res := DllCall(cb, Int32, 7, Float64, 8.5, Pair)",
+    "Print(res.a '|' res.b)"))
+Assert.eq(r.code " " r.out, "0 1.5|2.25|3.5|4.75`n3.75|8.25`n7|8.5`n7.0|8.5`n", "a callback returning a struct over 8 bytes reads its float parameters")
+
 Assert.Summary()

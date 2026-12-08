@@ -236,8 +236,10 @@ void DynaCall(void *aFunction, DYNAPARM aParam[], int aParamCount, DWORD &aExcep
 		stackArgsSize = params_left * 8;
 		stackArgs = (DWORD_PTR*) _alloca(stackArgsSize);
 
-		for(int i = 0; i < params_left; i ++)
-			stackArgs[i] = DynaParamToElement(aParam[i+4]);
+		// i is the first parameter not passed in a register: 4, or 3 when the
+		// hidden return pointer took the first register.
+		for(int s = 0; s < params_left; s ++)
+			stackArgs[s] = DynaParamToElement(aParam[i+s]);
 	}
 
 	// Call the function.
