@@ -460,8 +460,9 @@ DBGp commands: `run`, `step_into`, `step_over`, `breakpoint_set`, `property_get`
   in `docs/alpha/`. How each alpha merged, the regressions it brought and
   the fork's fixes are in WORKLOG Sessions 17-22 and 25.
 - Always verify the actual executable's `--version` and hash; `bin/` may be
-  stale. Since 2026-12-07 all four `bin/AutoHotkey{64,32}{,Console}.exe` are
-  the local MSVC build of `adb06055` (alpha.40). The only older engines kept
+  stale. Since 2026-12-08 all four `bin/AutoHotkey{64,32}{,Console}.exe` are
+  the local MSVC build of `61e6223f` (alpha.40 with PR #44's fixes). The
+  previous four are kept as `bin/*.adb06055.bak`; the older engines kept
   are x64 pairs: `bin/*.7d6bc796.bak` (alpha.39 with the fork's 2026-11-16
   work), `bin/*.be8ecff3.bak` (before `/Headless` dialogs and `eval`),
   `bin/*.560b1f7e.bak` (alpha.39 as merged) and `bin/*.a6763d81.bak`
