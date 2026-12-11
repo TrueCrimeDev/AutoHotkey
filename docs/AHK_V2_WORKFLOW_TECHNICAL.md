@@ -40,11 +40,11 @@ bin\AutoHotkey64Console.exe /Headless your_script.ahk
 bin\AutoHotkey64Console.exe /Headless /Diag=json your_script.ahk   # one JSON diagnostic per line on stderr
 ```
 
-In this fork, runtime errors can be printed to stderr instead of modal dialogs (details below). The console engine does this by default; `/ErrorStdOut[=encoding][:color]` selects the text encoding and color, and turns the routing on for the GUI engine. `/Headless` also reports the engine's own error and instance prompts on stderr, but a script's own `MsgBox`, `InputBox` and `Gui` still show and block. From Git Bash, which rewrites arguments that start with `/`, use `--headless`, `--diag=json` and `//ErrorStdOut`.
+In this fork, runtime errors can be printed to stderr instead of modal dialogs (details below). The console engine does this by default; `/ErrorStdOut[=encoding][:color]` selects the text encoding and color, and turns the routing on for the GUI engine. `/Headless` also reports engine prompts and automatic dialog answers on stderr. `/Trace` by itself leaves dialogs interactive. From Git Bash, which rewrites arguments that start with `/`, use `--headless`, `--diag=json` and `//ErrorStdOut`.
 
 Test files in repo:
 
-- `tests/test_errorstdout.ahk` (shows a `MsgBox` before its error, so not for unattended runs)
+- `tests/test_errorstdout.ahk` (use `/Headless` to answer the initial `MsgBox` automatically)
 - `tests/test_console.ahk` (dialog-free: stdout lines, then an uncaught error on stderr and exit code 10)
 
 ### 4. Run in debugger mode (DBGp)
@@ -159,9 +159,7 @@ on the same model via `/Diag=json` on stderr.
 
 ## 1) Version identity
 
-`source/ahkversion.h` defines:
-
-- `RAW_AHK_VERSION "2.1-alpha.40+Console"`
+`source/ahkversion.h` derives `RAW_AHK_VERSION` (`2.1-alpha.40+Console`) and the Windows file and product versions (`2.1.0.40`) from `AHK_VER_MAJOR`, `AHK_VER_MINOR` and `AHK_VER_ALPHA`.
 
 The `+Console` metadata signals this fork includes console-oriented behavior. `--version` prints this string plus the build's source revision (CMake's `AHK_BUILD_REVISION`, with `-dirty` for uncommitted changes), compiler and architecture.
 
@@ -328,7 +326,7 @@ From Git Bash, write `--headless`, `--diag=json`, `//Debug` and `//Debug=127.0.0
 - Some docs under `debugger-tool/` describe stock AHK behavior where `/ErrorStdOut` only catches load-time errors. This fork changes runtime behavior in `source/error.cpp`.
 - DBGp stream packets (`<stream>`) are separate from normal `<response>` packets; tools need explicit handling if they want live stdout/stderr over debugger transport.
 - `/Debug` requires the debugger server to be listening first, otherwise connect will fail. The script then runs without the debugger and prints `Debugger error: Could not connect to localhost:PORT; continuing without the debugger.` on stderr (a lost connection prints `Connection to localhost:PORT lost; ...`; under `/Diag=json` either is one warning record with `what` "Debugger"). Engines before `f14d7427` showed a modal prompt instead, even with `/Headless`.
-- `/Headless` covers the engine's own prompts only; a script that calls `MsgBox`, `InputBox` or `Gui` still blocks on a real window.
+- `/Headless` chooses the default `MsgBox` button (possibly Yes), accepts the default `InputBox` value and cancels `FileSelect` and `DirSelect`. Custom GUI windows can still block.
 
 ## Quick Mental Model
 

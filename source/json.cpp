@@ -40,6 +40,7 @@ struct JsonParseOpts
 	bool allowComments = false;
 	bool allowTrailingCommas = false;
 	bool allowTopLevelScalar = true;
+	bool strictNumberRange = false;
 };
 
 
@@ -80,6 +81,7 @@ struct JsonScanner
 	TCHAR errMsg[256] = { 0 };
 	LPCTSTR errCode = _T("");
 	size_t errPos = 0;
+	bool rejectedTopNumber = false;
 	int errLine = 1, errCol = 1;
 	// Where the top-level value starts (after leading whitespace), for errors
 	// about the value as a whole such as a rejected top-level scalar.
@@ -253,7 +255,33 @@ struct JsonScanner
 	}
 };
 
+struct JsonKey
+{
+	TCHAR number[MAX_NUMBER_SIZE];
+	LPCTSTR text;
+
+	FResult Read(ExprTokenType &aKey)
+	{
+		if (TokenToObject(aKey))
+			return FParamError(0, &aKey, _T("String"));
+		size_t length;
+		text = TokenToString(aKey, number, &length);
+		if (wmemchr(text, L'\0', length))
+			return FError(_T("Object keys containing U+0000 are not supported [UnsupportedKey]"), nullptr, ErrorPrototype::Json);
+		return OK;
+	}
+};
+
 } // anonymous namespace
+
+bool ahk_json_internal::ReadJsonString(LPCTSTR aText, size_t aLength, JsonBuf &aOut)
+{
+	if (!aText || !aLength || *aText != '"' || aOut.failed)
+		return false;
+	JsonParseOpts options;
+	JsonScanner scanner(aText, aLength, options);
+	return scanner.ReadString(&aOut) && !aOut.failed;
+}
 
 // ============================================================================
 // JsonObject — ordered, case-sensitive container
@@ -535,35 +563,34 @@ FResult JsonObject::get_Count(UINT &aRetVal)
 	return OK;
 }
 
-FResult JsonObject::Has(StrArg aKey, BOOL &aRetVal)
+FResult JsonObject::Has(ExprTokenType &aKey, BOOL &aRetVal)
 {
-	aRetVal = HasItem(aKey);
+	JsonKey key;
+	FResult result = key.Read(aKey);
+	if (result != OK)
+		return result;
+	aRetVal = HasItem(key.text);
 	return OK;
 }
 
-FResult JsonObject::get___Item(StrArg aKey, ResultToken &aRetVal)
+FResult JsonObject::get___Item(ExprTokenType &aKey, ResultToken &aRetVal)
 {
-	ExprTokenType t;
-	if (!GetItem(aKey, t))
-		return FError(ERR_ITEM_UNSET, aKey, ErrorPrototype::UnsetItem);
-	aRetVal.CopyValueFrom(t);
-	if (aRetVal.symbol == SYM_OBJECT)
-		aRetVal.object->AddRef();
-	return OK;
+	return Get(aKey, nullptr, aRetVal);
 }
 
-FResult JsonObject::set___Item(ExprTokenType &aValue, StrArg aKey)
+FResult JsonObject::set___Item(ExprTokenType &aValue, ExprTokenType &aKey)
 {
-	JsonTag tag = JTAG_NONE;
-	if (aValue.symbol == SYM_OBJECT)
-		tag = TagOfSingleton(aValue.object);
-	return SetItem(aKey, aValue, tag) ? OK : FR_E_OUTOFMEM;
+	return Set(aKey, aValue);
 }
 
-FResult JsonObject::Get(StrArg aKey, ExprTokenType *aDefault, ResultToken &aRetVal)
+FResult JsonObject::Get(ExprTokenType &aKey, ExprTokenType *aDefault, ResultToken &aRetVal)
 {
+	JsonKey key;
+	FResult result = key.Read(aKey);
+	if (result != OK)
+		return result;
 	ExprTokenType t;
-	if (GetItem(aKey, t))
+	if (GetItem(key.text, t))
 	{
 		aRetVal.CopyValueFrom(t);
 		if (aRetVal.symbol == SYM_OBJECT)
@@ -577,18 +604,27 @@ FResult JsonObject::Get(StrArg aKey, ExprTokenType *aDefault, ResultToken &aRetV
 			aRetVal.object->AddRef();
 		return OK;
 	}
-	return FError(ERR_ITEM_UNSET, aKey, ErrorPrototype::UnsetItem);
+	return FError(ERR_ITEM_UNSET, key.text, ErrorPrototype::UnsetItem);
 }
 
-FResult JsonObject::Set(StrArg aKey, ExprTokenType &aValue)
+FResult JsonObject::Set(ExprTokenType &aKey, ExprTokenType &aValue)
 {
-	return set___Item(aValue, aKey);
+	JsonKey key;
+	FResult result = key.Read(aKey);
+	if (result != OK)
+		return result;
+	JsonTag tag = aValue.symbol == SYM_OBJECT ? TagOfSingleton(aValue.object) : JTAG_NONE;
+	return SetItem(key.text, aValue, tag) ? OK : FR_E_OUTOFMEM;
 }
 
-FResult JsonObject::Delete(StrArg aKey, ResultToken &aRetVal)
+FResult JsonObject::Delete(ExprTokenType &aKey, ResultToken &aRetVal)
 {
-	if (!DeleteItem(aKey, &aRetVal))
-		return FError(ERR_ITEM_UNSET, aKey, ErrorPrototype::UnsetItem);
+	JsonKey key;
+	FResult result = key.Read(aKey);
+	if (result != OK)
+		return result;
+	if (!DeleteItem(key.text, &aRetVal))
+		return FError(ERR_ITEM_UNSET, key.text, ErrorPrototype::UnsetItem);
 	return OK;
 }
 
@@ -692,16 +728,16 @@ FResult JsonObject::__Enum(optl<int> aVarCount, IObject *&aRetVal)
 ObjectMemberMd JsonObject::sMembers[] =
 {
 	md_member(JsonObject, __Enum, CALL, (In_Opt, Int32, VarCount), (Ret, Object, RetVal)),
-	md_member(JsonObject, __Item, GET, (In, String, Key), (Ret, Variant, RetVal)),
-	md_member(JsonObject, __Item, SET, (In, Variant, Value), (In, String, Key)),
+	md_member(JsonObject, __Item, GET, (In, Variant, Key), (Ret, Variant, RetVal)),
+	md_member(JsonObject, __Item, SET, (In, Variant, Value), (In, Variant, Key)),
 	md_member(JsonObject, Clear, CALL, md_arg_none),
 	md_member(JsonObject, Clone, CALL, (Ret, Object, RetVal)),
 	md_property_get(JsonObject, Count, UInt32),
-	md_member(JsonObject, Delete, CALL, (In, String, Key), (Ret, Variant, RetVal)),
-	md_member(JsonObject, Get, CALL, (In, String, Key), (In_Opt, Variant, Default), (Ret, Variant, RetVal)),
-	md_member(JsonObject, Has, CALL, (In, String, Key), (Ret, Bool32, RetVal)),
+	md_member(JsonObject, Delete, CALL, (In, Variant, Key), (Ret, Variant, RetVal)),
+	md_member(JsonObject, Get, CALL, (In, Variant, Key), (In_Opt, Variant, Default), (Ret, Variant, RetVal)),
+	md_member(JsonObject, Has, CALL, (In, Variant, Key), (Ret, Bool32, RetVal)),
 	md_property_get(JsonObject, Keys, Object),
-	md_member(JsonObject, Set, CALL, (In, String, Key), (In, Variant, Value)),
+	md_member(JsonObject, Set, CALL, (In, Variant, Key), (In, Variant, Value)),
 	md_property_get(JsonObject, Values, Object),
 };
 
@@ -796,7 +832,27 @@ bool ParseNumber(JsonScanner &sc, JsonValue &aOut)
 		// Out of Int64 range: fall back to a double rather than wrapping silently
 		// the way thqby does (9223372036854775808 comes back negative there).
 	}
-	aOut.tok.SetValue(_tcstod(lex, nullptr));
+	double value = _tcstod(lex, nullptr);
+	if (sc.opt.strictNumberRange)
+	{
+		bool outOfRange = value == HUGE_VAL || value == -HUGE_VAL;
+		if (value == 0)
+			for (LPCTSTR p = lex; *p && *p != 'e' && *p != 'E'; ++p)
+				if (*p >= '1' && *p <= '9')
+				{
+					outOfRange = true;
+					break;
+				}
+		if (outOfRange)
+		{
+			sc.rejectedTopNumber = start == sc.topPos;
+			if (sc.rejectedTopNumber)
+				return sc.FailAtTop(_T("NumberOutOfRange"), _T("Number overflows or underflows floating-point range"));
+			sc.i = start;
+			return sc.Fail(_T("NumberOutOfRange"), _T("Number overflows or underflows floating-point range"));
+		}
+	}
+	aOut.tok.SetValue(value);
 	return true;
 }
 
@@ -1436,6 +1492,7 @@ void FillParseOpts(Object *opts, JsonParseOpts &po)
 	po.allowComments = OptBool(opts, _T("AllowComments"), false);
 	po.allowTrailingCommas = OptBool(opts, _T("AllowTrailingCommas"), false);
 	po.allowTopLevelScalar = OptBool(opts, _T("AllowTopLevelScalar"), true);
+	po.strictNumberRange = OptBool(opts, _T("StrictNumberRange"), false);
 }
 
 // Moves a freshly parsed value into the BIF result token: an object's reference
@@ -1902,7 +1959,9 @@ BIF_DECL(JsonClass_ParseAt)
 	if (!ParseValue(sc, val, 0))
 	{
 		val.Release();
-		posVar->Assign((__int64)(sc.errPos + 1));
+		if (sc.rejectedTopNumber)
+			sc.SkipWs();
+		posVar->Assign((__int64)((sc.rejectedTopNumber ? sc.i : sc.errPos) + 1));
 		aResultToken.SetExitResult(ThrowParseAtError(sc) == OK ? OK : FAIL);
 		return;
 	}

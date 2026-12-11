@@ -8,7 +8,7 @@ stock AutoHotkey.
 ![engine](https://img.shields.io/badge/engine-2.1--alpha.40%2BConsole-5B9FEF)
 ![based on](https://img.shields.io/badge/based%20on-AutoHotkey%20v2.1--alpha-22D3EE)
 [![Build AutoHotkey](https://github.com/TrueCrimeDev/AutoHotkey/actions/workflows/build.yml/badge.svg)](https://github.com/TrueCrimeDev/AutoHotkey/actions/workflows/build.yml)
-![coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/TrueCrimeDev/AutoHotkey/badges/coverage.json)
+![AHK test harness coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/TrueCrimeDev/AutoHotkey/badges/coverage.json&label=AHK%20test%20harness%20coverage)
 ![license](https://img.shields.io/badge/license-GPL--2.0-7BC96F)
 ![platform](https://img.shields.io/badge/platform-Windows%20x64-808080)
 [![docs](https://img.shields.io/badge/docs-Console%20%2B%20ClautoHotkey-A855F7)](https://truecrimedev.github.io/AutoHotkey/)
@@ -51,7 +51,7 @@ the *plumbing around it* so AHK fits into pipes, scripts, and tooling.
 | **Runtime error** | Modal MsgBox; nothing on `stderr` | Formatted text on `stderr`, with source context and stack |
 | **Machine-readable errors** | — | `/Diag=json` emits a one-line JSON diagnostic per error |
 | **Exit code on failure** | `0` | Distinct non-zero codes per failure class (10–14, 64, 130) |
-| **Unattended runs** | Dialogs block forever | `/Headless` suppresses the engine's own prompts (script `MsgBox` calls still show) |
+| **Unattended runs** | Dialogs block forever | `/Headless` answers standard script dialogs and logs the answers to `stderr` |
 | **Syntax checking** | Run it and see | `check` subcommand: parse-only, exit `0`/`13` |
 | **Single-script tests** | Roll your own | `test` subcommand: exit `0` on pass; failures keep their codes ([`test` exit codes](#exit-codes)) |
 | **Crash forensics** | Lost when the window closes | `/CrashLog=` append-only event log that survives hard crashes |
@@ -142,16 +142,16 @@ One executable, selected into different modes by its first arguments:
 | `AutoHotkey64Console.exe /ErrorStdOut script.ahk` | Runtime errors → `stderr` as text (the console engine's default) |
 | `AutoHotkey64Console.exe /ErrorStdOut:color script.ahk` | …with ANSI color |
 | `AutoHotkey64Console.exe /ErrorStdOut=UTF-8 script.ahk` | …with an explicit encoding |
-| `AutoHotkey64Console.exe /Headless script.ahk` | Report the engine's error and warning prompts on `stderr` instead of dialogs (a script's own `MsgBox`, `InputBox`, and `Gui` still show) |
+| `AutoHotkey64Console.exe /Headless script.ahk` | Route prompts to `stderr` and answer standard dialogs automatically. See [the dialog policy](#ci-for-autohotkey-libraries). |
 | `AutoHotkey64Console.exe /Diag=json script.ahk` | Runtime errors → `stderr` as JSON |
 | `AutoHotkey64Console.exe check script.ahk` | Parse only — exit `0` (ok) / `13` (fail) |
-| `AutoHotkey64Console.exe test script.ahk` | Run as a test — exit `0` (pass), `10` (uncaught error), `12` (parse error), `14` (`ExitApp(14)`, a persistent script, or an execution failure) |
+| `AutoHotkey64Console.exe test script.ahk` | Run as a test. Return explicit script exit codes, `0` for a normal pass, `10` for an uncaught error, `12` for a parse error, or `14` for a persistent script or execution failure. |
 | `AutoHotkey64Console.exe repl [script.ahk]` | Interactive / pipe-driven eval session ([REPL](#repl)) |
 | `AutoHotkey64Console.exe mcp` | Native local tools over stdin/stdout |
 | `AutoHotkey64Console.exe --help` | Commands, flags, and usage |
 | `AutoHotkey64Console.exe --version` | Engine version and build identity |
 | `AutoHotkey64Console.exe --capabilities` | Machine-readable feature and protocol information |
-| `AutoHotkey64Console.exe /Trace script.ahk` | Stream readable executing statements to stderr; quiet while idle ([trace notes](docs/console-trace-20260907.md)) |
+| `AutoHotkey64Console.exe /Trace script.ahk` | Stream statements to stderr without changing dialog behavior ([trace notes](docs/console-trace-20260907.md)) |
 
 The GUI `AutoHotkey64.exe` accepts the same commands and flags; use the console engine
 from a terminal, CI job, or agent so the shell waits for it and receives its output.
@@ -170,11 +170,11 @@ filename which would otherwise be interpreted as a command or flag.
 
 | Option | Effect |
 |---|---|
-| `/Headless`, `--headless` | Report the engine's prompts on `stderr` instead of dialogs |
+| `/Headless`, `--headless` | Report prompts and automatic dialog answers on `stderr` |
 | `/Diag[=text\|json]`, `--diag[=text\|json]` | Diagnostic format on `stderr` (default `text`) |
 | `/ErrorStdOut[=encoding]` | Diagnostic text encoding: `UTF-8`, `UTF-16`, `CPnnn` or `nnn` |
 | `/ErrorStdOut:color\|nocolor` | Force ANSI color on or off (`nocolor` also `none`, `off`) |
-| `/Trace[=text\|json]`, `--trace[=text\|json]` | Stream executing statements to `stderr` (`json`: one event per line) |
+| `/Trace[=text\|json]`, `--trace[=text\|json]` | Stream statements to `stderr` (`json` emits one event per line). Tracing alone leaves dialogs interactive. |
 | `/Eval`, `--eval` | Enable `Eval()` in the script |
 | `/Debug[=host[:port]\|stdio]` | Connect to a DBGp debugger (default `localhost:9000`); `stdio` speaks DBGp over stdin/stdout |
 | `/CrashLog=path`, `--crashlog=path` | Append crash and process lifecycle events ([Crash logging](#crash-logging)) |
@@ -187,7 +187,7 @@ filename which would otherwise be interpreted as a command or flag.
 | `/script` | Run the script named on the command line even when the executable embeds one |
 | `--` | Treat the next argument as the script filename |
 | `/Check`, `--check`; `/Test`, `--test` | Switch forms of `check` and `test` (still one command per invocation) |
-| `/validate`; `/iLib file` (deprecated) | Load and parse only: exit `0`, or `12` on a parse error; nothing is printed on success |
+| `/validate`, `/iLib file` (deprecated) | Parse only. Standalone validation exits silently with `0` on success or returns `12` on a parse error. Combining either flag with `run`, `test`, `repl`, or `mcp` returns `64`. |
 | `--help` (`help`, `-h`, `--h`, `-help`, `/help`, `/?`), `--version` (`/version`), `--capabilities` | Information; nothing is loaded |
 
 Git Bash rewrites any argument that starts with `/` into a path, so from Git Bash use
@@ -269,12 +269,12 @@ Failures are distinguishable by exit code alone — no output scraping required:
 
 `ExitApp(n)` with any other `n` passes that code straight through.
 
-Under `test`, a script that runs to its end exits `0` and prints `TEST PASS`. An uncaught
-error still exits `10` and a parse error `12`. Code `14` comes from an explicit
-`ExitApp(14)` (the [`Test.ahk`](tests/Test.ahk) framework uses it for failed cases), a
-persistent script (`TEST FAIL: test mode requires a non-persistent script.`), or an
-execution failure. Other `ExitApp(n)` codes pass through, `0` included, without the
-`TEST PASS` line. `--capabilities` lists the codes under `exitCodes`.
+Under `test`, a script that runs to its end exits `0` and prints `TEST PASS`. When
+`Exit(n)` ends a non-persistent script, the engine returns `n` and reports a pass
+for zero or a failure for any other value. `ExitApp(n)` returns `n` without a test
+verdict. The [`Test.ahk`](tests/Test.ahk) framework uses `ExitApp(14)` for failed cases.
+An uncaught error exits `10` and a parse error exits `12`. A persistent script or
+execution failure exits `14`. `--capabilities` lists the codes under `exitCodes`.
 
 ---
 
@@ -351,7 +351,13 @@ use `JSON.True`, `JSON.False`, or `JSON.Null` (read-only singletons) when explic
 assigning those types. `JSON` itself is not a constructor: `JSON()` throws `TypeError`;
 create objects with `JSON.Parse`.
 String values support embedded NUL characters. Object keys containing NUL are
-rejected with `UnsupportedKey` to prevent truncation and key collisions.
+rejected with `UnsupportedKey` on both parsing and object access.
+
+For strict numeric conversion, set the options object's `StrictNumberRange` property
+to `true`. Parsing and validation then report `NumberOutOfRange` for overflow or a
+nonzero number that rounds to zero. Finite subnormal values remain valid. By default,
+`1e400` converts to infinity and serializes as `null`. This option does not guarantee
+exact decimal precision.
 
 `bin\AutoHotkey64Console.exe mcp` provides the native MCP tools to a local client over
 stdin/stdout. It does not need a network listener. `--capabilities` reports the
@@ -437,8 +443,12 @@ and alpha-only syntax is counted correctly because the engine itself is the sour
 
 ```powershell
 bin\AutoHotkey64Console.exe /Headless /Coverage=coverage\tests.lcov test tests\run.ahk
-python tools\lcov_summary.py "coverage/**/*.lcov" --include "^Lib/" --badge coverage\badge.json
+python tools\lcov_summary.py "coverage/**/*.lcov" --include "^tests/" --badge coverage\badge.json
 ```
+
+This example measures the files under `tests/`. The repository badge covers only
+`qa/Assert.ahk`, `qa/Harness.ahk` and `tests/Test.ahk`. Native C++ coverage requires
+separate compiler instrumentation.
 
 The engine creates a missing report directory, every level of it. If the report still
 cannot be written (say, the path runs through an existing file), one stderr line names
@@ -491,6 +501,10 @@ p.SendLine(JSON.Stringify({method: "initialize", id: 1, params: {}}))
 reply := JSON.Parse(p.ReadLine(30))   ; TimeoutError after 30 s
 ```
 
+`Read()`, `ReadStdErr()` and zero-time line polls collect a snapshot of queued bytes,
+up to 1 MiB per stream per poll. Keep reading until EOF for larger outputs.
+`ReadLine()` keeps offsets into the buffer and compacts it periodically.
+
 Details: [`updates.md` §19](updates.md). `/Trace=json` (§20) and the native MCP server's
 `check`/`run`/`test` tools (§21) close the loop from the other side.
 
@@ -499,10 +513,12 @@ Details: [`updates.md` §19](updates.md). `/Trace=json` (§20) and the native MC
 ## CI for AutoHotkey libraries
 
 GitHub's Windows runners run in an interactive session, so GUI and hotkey code works.
-`/Headless` suppresses the engine's own prompts (error dialogs, startup warnings), but a
-script's own `MsgBox` still opens a real dialog and blocks the job, so keep those out of test
-paths. A library repo needs three things: the engine, a single-process test entry point, and
-the `test` subcommand.
+`/Headless` logs the engine's prompts and answers standard dialogs automatically.
+`MsgBox` selects the default button, which can be **Yes**. `InputBox` returns OK with
+the default value. `FileSelect` and `DirSelect` cancel. Custom GUIs and native calls
+can still block. Use `/Trace` alone to observe interactive behavior.
+
+A library repo needs the engine, a single-process test entry point and the `test` subcommand.
 
 **1. Fetch the engine** from the latest tagged release (seconds, no build):
 

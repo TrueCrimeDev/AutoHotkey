@@ -38,4 +38,4 @@ In WSL, invoke the Windows executable through `/mnt/c/...`, but pass Windows scr
 
 ## Headless is a launch behavior
 
-`/Headless` suppresses engine-owned interactive error prompts. It does not sandbox the script or suppress every explicit `MsgBox`, GUI, native call, or side effect. Use bounded, deliberately selected scripts for automated checks.
+`/Headless` logs prompts and automatic answers to `stderr`. It selects the default `MsgBox` button (possibly Yes), accepts the default `InputBox` value and cancels `FileSelect` and `DirSelect`. Custom GUIs and native calls can still block. `/Trace` alone leaves dialogs interactive.

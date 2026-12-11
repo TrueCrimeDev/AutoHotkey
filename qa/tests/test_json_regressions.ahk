@@ -63,6 +63,9 @@ Assert.falsy(keyVerdict.Valid, "json.key.nul.validate")
 Assert.eq(keyVerdict.Code, "UnsupportedKey", "json.key.nul.validate.code")
 Assert.eq(JSON.Stringify(JSON.Parse('"a\u0000b"')), '"a\u0000b"', "json.string.nul.still.supported")
 
+JsonBoundaryChecks.Keys()
+JsonBoundaryChecks.Numbers()
+
 ; A scanner failure while consuming trailing comments is still a parse error.
 for badComment in ['[] /*', '[] /*unfinished', '[] /* ok */ /*', '[] /*`n'] {
     Assert.throws(() => JSON.Parse(badComment, {AllowComments:true}), "json.comment.parse." A_Index, "UnexpectedEnd")
@@ -91,6 +94,59 @@ for malformed in ['{"child":[' payload '?]}', '[[' payload '?]]'] {
 }
 
 Assert.Summary()
+
+class JsonBoundaryChecks {
+    static Keys() {
+        local doc := JSON.Parse('{"id":true,"":null,"9":"numeric"}')
+        local badKey, originalText, label
+        for badKey in ["id" Chr(0) "suffix", Chr(0), "new" Chr(0)] {
+            label := "json.key.nul.access." A_Index
+            originalText := JSON.Stringify(doc)
+            Assert.throws(((key) => doc[key]).Bind(badKey), label ".read", "UnsupportedKey")
+            Assert.throws(((key) => doc[key] := 2).Bind(badKey), label ".write", "UnsupportedKey")
+            Assert.throws(((key) => doc.Get(key, "fallback")).Bind(badKey), label ".get", "UnsupportedKey")
+            Assert.throws(((key) => doc.Set(key, 3)).Bind(badKey), label ".set", "UnsupportedKey")
+            Assert.throws(((key) => doc.Has(key)).Bind(badKey), label ".has", "UnsupportedKey")
+            Assert.throws(((key) => doc.Delete(key)).Bind(badKey), label ".delete", "UnsupportedKey")
+            Assert.eq(JSON.Stringify(doc), originalText, label ".unchanged")
+        }
+        Assert.throws(() => doc.Get("id" Chr(0)), "json.key.expression", "UnsupportedKey")
+        Assert.throws(() => doc.Set(Map(), 42), "json.key.object.rejected", "String")
+        Assert.eq(doc[9], "numeric", "json.key.numeric")
+        Assert.truthy(doc.Has(""), "json.key.empty")
+        Assert.eq(doc.Get("missing", 5), 5, "json.key.missing.default")
+    }
+
+    static Numbers() {
+        local options := Object()
+        local token, report, label, pos := 3
+        options.StrictNumberRange := true
+        Assert.eq(JSON.Stringify(JSON.Parse("[1e400]")), "[null]", "json.range.default.overflow")
+        Assert.truthy(JSON.Validate("1e400").Valid, "json.range.default.validate")
+        for token in ["1e400", "-1E+400", "1e-400", "-0.001e-400"] {
+            label := "json.range." token
+            Assert.throws(((value) => JSON.Parse(value, options)).Bind(token), label ".parse", "NumberOutOfRange")
+            report := JSON.Validate("[" Chr(10) "  " token "]", options)
+            Assert.falsy(report.Valid, label ".validate")
+            Assert.eq(report.Code, "NumberOutOfRange", label ".code")
+            Assert.eq(report.Pos, 5, label ".pos")
+            Assert.eq(report.Line, 2, label ".line")
+            Assert.eq(report.Col, 3, label ".col")
+        }
+        Assert.throws(() => JSON.ParseAt("1 1e400 42", &pos, options), "json.range.parseat", "NumberOutOfRange")
+        Assert.eq(pos, 9, "json.range.parseat.pos")
+        Assert.eq(JSON.ParseAt("1 1e400 42", &pos, options), 42, "json.range.parseat.resume")
+        pos := 1
+        Assert.throws(() => JSON.ParseAt("[1e400]", &pos, options), "json.range.parseat.nested", "NumberOutOfRange")
+        Assert.eq(pos, 2, "json.range.parseat.nested.pos")
+        Assert.eq(JSON.Parse("-0.0e-400", options), 0, "json.range.zero")
+        Assert.truthy(JSON.Validate("1e308", options).Valid, "json.range.finite")
+        Assert.truthy(JSON.Parse("5e-324", options) > 0, "json.range.subnormal")
+        Assert.eq(Type(JSON.Parse("9223372036854775807", options)), "Integer", "json.range.int64")
+        Assert.eq(Type(JSON.Parse("9223372036854775808", options)), "Float", "json.range.int64.fallback")
+        Assert.eq(JSON.Validate("[1e+]", options).Code, "BadNumber", "json.range.syntax")
+    }
+}
 
 ParseCommentAt(text) {
     pos := 1

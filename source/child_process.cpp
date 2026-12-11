@@ -68,7 +68,6 @@ bool ChildProcess::Start(LPCTSTR aCommandLine, LPCTSTR aWorkingDir)
 	SECURITY_ATTRIBUTES sa = { sizeof(sa), nullptr, TRUE };
 	OwnedHandle in_r, in_w, out_r, out_w, err_r, err_w;
 	// A large buffer keeps a chatty child running between our polls.
-	const DWORD pipe_size = 1 << 20;
 	if (!CreatePipe(&out_r.value, &out_w.value, &sa, pipe_size)
 		|| !CreatePipe(&err_r.value, &err_w.value, &sa, pipe_size))
 		return false;
@@ -225,7 +224,7 @@ static size_t IncompleteUtf8Tail(const std::string &aPending)
 bool ChildProcess::PumpPipe(HANDLE &aPipe, std::string &aPending, std::wstring &aText, bool &aEof, DWORD aBudget)
 {
 	bool got = false;
-	while (aPipe && aBudget && !mOutputLimitExceeded)
+	while (aPipe && !mOutputLimitExceeded)
 	{
 		DWORD avail = 0;
 		if (!PeekNamedPipe(aPipe, nullptr, 0, nullptr, &avail, nullptr))
@@ -236,8 +235,12 @@ bool ChildProcess::PumpPipe(HANDLE &aPipe, std::string &aPending, std::wstring &
 			aEof = true;
 			break;
 		}
-		if (!avail)
+		// The last peek detects EOF even when the final line lacks a newline.
+		// Never let new writes extend the initial snapshot or the slice budget.
+		if (!avail || !aBudget)
 			break;
+		if (aBudget > avail)
+			aBudget = avail;
 		if (mOutputLimit != (size_t)-1 && mOutputBytes >= mOutputLimit)
 		{
 			mOutputLimitExceeded = true;
@@ -245,8 +248,7 @@ bool ChildProcess::PumpPipe(HANDLE &aPipe, std::string &aPending, std::wstring &
 		}
 		char chunk[16384];
 		DWORD read = 0;
-		DWORD take = avail < sizeof(chunk) ? avail : sizeof(chunk);
-		if (take > aBudget) take = aBudget;
+		DWORD take = aBudget < sizeof(chunk) ? aBudget : sizeof(chunk);
 		if (take > mOutputLimit - mOutputBytes) take = (DWORD)(mOutputLimit - mOutputBytes);
 		if (!ReadFile(aPipe, chunk, take, &read, nullptr) || !read)
 		{
@@ -392,7 +394,7 @@ void RunChildCapture(LPCTSTR aCommandLine, LPCTSTR aWorkingDir, DWORD aTimeoutMs
 		{
 			child.Terminate();
 			// Drain the finite pipe buffers after stopping the entire job.
-			child.Pump(1 << 20);
+			child.PumpAvailable();
 			aResult.timed_out = true;
 			aResult.output_limit_exceeded = child.OutputLimitExceeded();
 			break;

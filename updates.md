@@ -450,10 +450,11 @@ Existing exit-code taxonomy is preserved unchanged from the fork's prior behavio
 | `130` | Ctrl+C / Ctrl+Break / console close / logoff / shutdown | `ExternalSignal` |
 
 Under `test`, a script that runs to its end exits `0` and prints `TEST PASS`.
-An uncaught error still exits `10` and a parse error `12`; `14` comes from an
-explicit `ExitApp(14)` (the `tests/Test.ahk` framework's failure exit), a
-persistent script, or an execution failure. Other `ExitApp(n)` codes pass
-through. `--capabilities` lists these codes under `exitCodes`.
+When `Exit(n)` ends a non-persistent script, the verdict follows the returned
+code `n`. Only zero passes. `ExitApp(n)` passes the code through without a verdict.
+An uncaught error exits `10`, a parse error exits `12`, and a persistent script
+or execution failure exits `14`. Using `/validate` or `/iLib` with `run`, `test`,
+`repl`, or `mcp` returns usage error `64` before dispatch.
 
 ---
 
@@ -882,7 +883,7 @@ prints a per-file table, writes a merged tracefile, and emits a shields.io
 endpoint JSON badge:
 
 ```bat
-python tools\lcov_summary.py "coverage/**/*.lcov" --include "^Lib/" --out coverage\merged.lcov --badge coverage\badge.json
+python tools\lcov_summary.py "coverage/**/*.lcov" --include "^tests/" --out coverage\merged.lcov --badge coverage\badge.json
 ```
 
 `qa/run.ahk` launches one process per test; set `AHK_QA_COVERAGE_DIR=<dir>`
@@ -1006,7 +1007,7 @@ stderr line that parses as a diagnostic:
 |---|---|---|
 | `check` | `file`, `cwd?`, `timeout_ms?` | `ok`, `exitCode` (0/13), `diagnostics[]`, `stdout`, `stderr` |
 | `run` | `file`, `args?[]`, `cwd?`, `timeout_ms?` | same plus `timedOut`; the process tree is killed at `timeout_ms` (default 30000, max 600000) |
-| `test` | as `run` | `exitCode` 0 pass, 10 uncaught error, 12 parse error, 14 for `ExitApp(14)`, a persistent script or an execution failure (§7) |
+| `test` | as `run` | `exitCode` preserves explicit script exit codes. Normal pass returns 0, uncaught error 10, parse error 12, persistent script or execution failure 14 (§7). |
 
 `diagnostics[]` items are the engine's schema-2 diagnostic objects (`type`,
 `message`, `file`, `line`, `column`, `stack`, …); for an uncaught error,
@@ -1269,3 +1270,35 @@ Upstream answers `eval` with error 4 (unimplemented command). Tests:
   ran the script), and it prints one notice, not two.
 - **Crash log**: each `Error.Stack` line is indented under `  Stack:` and ends
   in LF; the stack was written raw, unindented and CRLF-terminated.
+
+## 28. Alpha 40 console reliability
+
+- `test` preserves explicit `Exit(n)` codes and reports the corresponding verdict.
+  Parse-only switches combined with execution commands return usage error 64.
+- `/Trace` alone keeps dialogs interactive. Add `/Headless` to answer them automatically.
+- `Check` reports an embedded U+0000 at its source location before starting a child.
+  Long diagnostic fields retain the full text within the existing 8 MiB capture limit.
+- JSON object access rejects keys containing U+0000. The new `StrictNumberRange`
+  option rejects overflow and nonzero numbers rounded to zero. The default is unchanged.
+  After rejecting a well-formed top-level number, `JSON.ParseAt` advances to the next record.
+- `Print`, string formatting, debugger stdout and UTF-8 pipe messages preserve
+  embedded U+0000. MCP rejects U+0000 in process arguments, paths and working directories.
+- `ProcessPipe` polls can collect up to 1 MiB of queued data per stream. Buffered
+  line reads track consumed text and compact periodically. Waits still use short pump
+  intervals to service timeouts and messages.
+- Outlines recognize static methods and ignore hotkey syntax in comments and strings.
+  QA reports preserve multiline failures and source locations in console and JUnit output.
+- The version string and numeric Windows version now share the same Alpha 40 components.
+  Record the actual build with `tools/describe_console.py` when comparing results.
+
+### Reproducing the pipe benchmark
+
+Run both commands for each executable, keeping the JSON and timing files together.
+The benchmark verifies total length and EOF. It measures buffered reads after the child
+exits, with three samples for each line count. Each line contains 100 ASCII characters and LF.
+
+```powershell
+$engine = 'bin\AutoHotkey64Console.exe'
+python tools\describe_console.py $engine engine.json
+& $engine /Headless tools\bench_process_pipe.ahk | Tee-Object timings.txt
+```

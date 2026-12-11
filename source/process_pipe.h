@@ -8,8 +8,10 @@
 class ProcessPipe : public Object
 {
 	ChildProcess mChild;
+	size_t mReadPos = 0, mScanPos = 0;
 
 	FResult WaitFor(optl<double> aTimeout, bool (ProcessPipe::*aDone)());
+	void ConsumeOutput(size_t aNext);
 	bool LineReady();
 	bool DataReady();
 	bool Exited();
@@ -23,8 +25,8 @@ public:
 
 	FResult __New(StrArg aCommand, ExprTokenType *aArgs, optl<StrArg> aWorkingDir);
 
-	FResult Send(StrArg aText, optl<double> aTimeout);
-	FResult SendLine(StrArg aText, optl<double> aTimeout);
+	FResult Send(ExprTokenType &aText, optl<double> aTimeout);
+	FResult SendLine(ExprTokenType &aText, optl<double> aTimeout);
 	FResult ReadLine(optl<double> aTimeout, StrRet &aRetVal);
 	FResult Read(optl<double> aTimeout, StrRet &aRetVal);
 	FResult ReadStdErr(StrRet &aRetVal);

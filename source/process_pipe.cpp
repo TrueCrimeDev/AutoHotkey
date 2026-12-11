@@ -7,6 +7,7 @@
 #include "script_func_impl.h"
 #include "process_pipe.h"
 #include <cmath>
+#include <new>
 
 ObjectMemberMd ProcessPipe::sMembers[] =
 {
@@ -16,8 +17,8 @@ ObjectMemberMd ProcessPipe::sMembers[] =
 	md_member(ProcessPipe, Read, CALL, (In_Opt, Float64, Timeout), (Ret, String, RetVal)),
 	md_member(ProcessPipe, ReadLine, CALL, (In_Opt, Float64, Timeout), (Ret, String, RetVal)),
 	md_member(ProcessPipe, ReadStdErr, CALL, (Ret, String, RetVal)),
-	md_member(ProcessPipe, Send, CALL, (In, String, Text), (In_Opt, Float64, Timeout)),
-	md_member(ProcessPipe, SendLine, CALL, (In, String, Text), (In_Opt, Float64, Timeout)),
+	md_member(ProcessPipe, Send, CALL, (In, Variant, Text), (In_Opt, Float64, Timeout)),
+	md_member(ProcessPipe, SendLine, CALL, (In, Variant, Text), (In_Opt, Float64, Timeout)),
 	md_member(ProcessPipe, Wait, CALL, (In_Opt, Float64, Timeout), (Ret, Int32, RetVal)),
 
 	md_property_get(ProcessPipe, AtEOF, Bool32),
@@ -89,16 +90,35 @@ static bool TimeoutMillis(optl<double> aTimeout, DWORD &aMilliseconds)
 	return true;
 }
 
-static FResult WriteUtf8(ChildProcess &aChild, LPCTSTR aText, bool aNewline, optl<double> aTimeout)
+static FResult WriteUtf8(ChildProcess &aChild, ExprTokenType &aText, bool aNewline, optl<double> aTimeout)
 {
+	if (TokenToObject(aText))
+		return FParamError(0, &aText, _T("String"));
 	DWORD timeout_ms;
 	if (!TimeoutMillis(aTimeout, timeout_ms))
 		return FR_E_ARG(1);
-	int len = (int)_tcslen(aText);
-	int bytes = len ? WideCharToMultiByte(CP_UTF8, 0, aText, len, nullptr, 0, nullptr, nullptr) : 0;
-	std::string u8((size_t)bytes + (aNewline ? 1 : 0), '\0');
-	if (bytes)
-		WideCharToMultiByte(CP_UTF8, 0, aText, len, &u8[0], bytes, nullptr, nullptr);
+	TCHAR number[MAX_NUMBER_SIZE];
+	size_t len;
+	LPCTSTR text = TokenToString(aText, number, &len);
+	if (len > INT_MAX)
+		return FR_E_ARG(0);
+	int bytes = len ? WideCharToMultiByte(CP_UTF8, 0, text, (int)len, nullptr, 0, nullptr, nullptr) : 0;
+	if (len && !bytes)
+		return FR_E_WIN32(GetLastError());
+	std::string u8;
+	size_t size = (size_t)bytes + (aNewline ? 1 : 0);
+	if (size > u8.max_size())
+		return FR_E_OUTOFMEM;
+	try
+	{
+		u8.resize(size);
+	}
+	catch (const std::bad_alloc &)
+	{
+		return FR_E_OUTOFMEM;
+	}
+	if (bytes && !WideCharToMultiByte(CP_UTF8, 0, text, (int)len, &u8[0], bytes, nullptr, nullptr))
+		return FR_E_WIN32(GetLastError());
 	if (aNewline)
 		u8[bytes] = '\n';
 	if (u8.empty())
@@ -110,12 +130,12 @@ static FResult WriteUtf8(ChildProcess &aChild, LPCTSTR aText, bool aNewline, opt
 	return FR_E_WIN32;
 }
 
-FResult ProcessPipe::Send(StrArg aText, optl<double> aTimeout)
+FResult ProcessPipe::Send(ExprTokenType &aText, optl<double> aTimeout)
 {
 	return WriteUtf8(mChild, aText, false, aTimeout);
 }
 
-FResult ProcessPipe::SendLine(StrArg aText, optl<double> aTimeout)
+FResult ProcessPipe::SendLine(ExprTokenType &aText, optl<double> aTimeout)
 {
 	return WriteUtf8(mChild, aText, true, aTimeout);
 }
@@ -135,12 +155,15 @@ FResult ProcessPipe::Kill()
 
 bool ProcessPipe::LineReady()
 {
-	return mChild.Out().find(L'\n') != std::wstring::npos || mChild.OutEof();
+	const auto &out = mChild.Out();
+	size_t nl = out.find(L'\n', mScanPos);
+	mScanPos = nl == std::wstring::npos ? out.size() : nl;
+	return nl != std::wstring::npos || mChild.OutEof();
 }
 
 bool ProcessPipe::DataReady()
 {
-	return !mChild.Out().empty() || mChild.OutEof();
+	return mReadPos < mChild.Out().size() || mChild.OutEof();
 }
 
 bool ProcessPipe::Exited()
@@ -158,16 +181,19 @@ FResult ProcessPipe::WaitFor(optl<double> aTimeout, bool (ProcessPipe::*aDone)()
 	DWORD timeout_ms;
 	if (!TimeoutMillis(aTimeout, timeout_ms))
 		return FR_E_ARG(0);
+	if (aDone == &ProcessPipe::LineReady && LineReady())
+		return OK;
 	ULONGLONG deadline = timeout_ms == INFINITE ? ~0ULL : GetTickCount64() + timeout_ms;
 	for (;;)
 	{
-		bool got = mChild.Pump();
+		bool got = !timeout_ms && aDone == &ProcessPipe::LineReady
+			? mChild.PumpAvailable() : mChild.Pump();
 		if ((this->*aDone)())
 		{
 			// Wait() preserves output already queued by the exited process. Its
 			// pipe buffers are finite; descendants cannot extend this drain.
 			if (aDone == &ProcessPipe::Exited)
-				mChild.Pump(1 << 20);
+				mChild.PumpAvailable();
 			return OK;
 		}
 		if (GetTickCount64() >= deadline)
@@ -178,41 +204,71 @@ FResult ProcessPipe::WaitFor(optl<double> aTimeout, bool (ProcessPipe::*aDone)()
 	}
 }
 
+void ProcessPipe::ConsumeOutput(size_t aNext)
+{
+	auto &out = mChild.Out();
+	if (aNext == out.size())
+	{
+		out.clear();
+		aNext = 0;
+	}
+	else if (aNext >= 16384 && aNext >= out.size() - aNext)
+	{
+		out.erase(0, aNext);
+		aNext = 0;
+	}
+	mReadPos = mScanPos = aNext;
+}
+
+static bool CopyPipeText(StrRet &aRetVal, const std::wstring &aText, size_t aStart, size_t aLength)
+{
+	if (!aRetVal.Copy(aText.c_str() + aStart, aLength))
+		return false;
+	if (aLength)
+		aRetVal.SetLength(aLength);
+	return true;
+}
+
 FResult ProcessPipe::ReadLine(optl<double> aTimeout, StrRet &aRetVal)
 {
 	FResult fr = WaitFor(aTimeout, &ProcessPipe::LineReady);
 	if (fr != OK)
 		return fr;
-	std::wstring &out = mChild.Out();
-	size_t nl = out.find(L'\n');
-	size_t take = nl == std::wstring::npos ? out.size() : nl;
-	size_t len = take;
-	if (len && out[len - 1] == L'\r')
+	const auto &out = mChild.Out();
+	size_t len = mScanPos - mReadPos;
+	if (len && out[mScanPos - 1] == L'\r')
 		--len;
-	bool ok = aRetVal.Copy(out.c_str(), len);
-	out.erase(0, nl == std::wstring::npos ? take : take + 1);
-	return ok ? OK : FR_E_OUTOFMEM;
+	if (!CopyPipeText(aRetVal, out, mReadPos, len))
+		return FR_E_OUTOFMEM;
+	ConsumeOutput(mScanPos < out.size() ? mScanPos + 1 : mScanPos);
+	return OK;
 }
 
 FResult ProcessPipe::Read(optl<double> aTimeout, StrRet &aRetVal)
 {
 	// Read() returns what is buffered now; Read(t) waits up to t seconds for something.
-	FResult fr = aTimeout.has_value() ? WaitFor(aTimeout, &ProcessPipe::DataReady) : (mChild.Pump(), OK);
-	if (fr != OK)
-		return fr;
-	std::wstring &out = mChild.Out();
-	bool ok = aRetVal.Copy(out.c_str(), out.size());
-	out.clear();
-	return ok ? OK : FR_E_OUTOFMEM;
+	if (aTimeout.has_value())
+	{
+		FResult fr = WaitFor(aTimeout, &ProcessPipe::DataReady);
+		if (fr != OK)
+			return fr;
+	}
+	mChild.PumpAvailable();
+	const auto &out = mChild.Out();
+	if (!CopyPipeText(aRetVal, out, mReadPos, out.size() - mReadPos))
+		return FR_E_OUTOFMEM;
+	ConsumeOutput(out.size());
+	return OK;
 }
 
 FResult ProcessPipe::ReadStdErr(StrRet &aRetVal)
 {
-	mChild.Pump();
+	mChild.PumpAvailable();
 	std::wstring &err = mChild.Err();
-	bool ok = aRetVal.Copy(err.c_str(), err.size());
+	if (!CopyPipeText(aRetVal, err, 0, err.size()))
+		return FR_E_OUTOFMEM;
 	err.clear();
-	return ok ? OK : FR_E_OUTOFMEM;
+	return OK;
 }
 
 FResult ProcessPipe::Wait(optl<double> aTimeout, int &aRetVal)
@@ -233,6 +289,6 @@ FResult ProcessPipe::get_ExitCode(int &aRetVal)
 FResult ProcessPipe::get_AtEOF(BOOL &aRetVal)
 {
 	mChild.Pump();
-	aRetVal = mChild.OutEof() && mChild.Out().empty();
+	aRetVal = mChild.OutEof() && mReadPos == mChild.Out().size();
 	return OK;
 }

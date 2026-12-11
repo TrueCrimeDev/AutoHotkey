@@ -245,18 +245,14 @@
         {
             // Legacy Visual Studio solution route: GUI executable only
             // (bin\AutoHotkey64.exe / AutoHotkey32.exe; Debug -> bin_debug\).
-            // RawAhkVersion / AhkVersionN pin the fork's version as
-            // build_local.bat does (keep in sync with source/ahkversion.h);
-            // without them the project takes its version from `git describe`,
-            // which can name an older tag. --version still reports
-            // revision=unknown on this route.
+            // Use source/ahkversion.h as build_local.bat does.
+            // --version still reports revision=unknown on this route.
             "label": "build (msbuild .sln, GUI only -> bin)",
             "type": "shell",
             "options": {
                 "cwd": "${workspaceFolder}",
                 "env": {
-                    "RawAhkVersion": "2.1-alpha.40+Console",
-                    "AhkVersionN": "2,1,0,38"
+                    "UseConsoleVersion": "true"
                 },
                 "shell": {
                     "executable": "cmd.exe",
@@ -281,8 +277,7 @@
             "options": {
                 "cwd": "${workspaceFolder}",
                 "env": {
-                    "RawAhkVersion": "2.1-alpha.40+Console",
-                    "AhkVersionN": "2,1,0,38"
+                    "UseConsoleVersion": "true"
                 },
                 "shell": {
                     "executable": "cmd.exe",
@@ -307,8 +302,7 @@
             "options": {
                 "cwd": "${workspaceFolder}",
                 "env": {
-                    "RawAhkVersion": "2.1-alpha.40+Console",
-                    "AhkVersionN": "2,1,0,38"
+                    "UseConsoleVersion": "true"
                 },
                 "shell": {
                     "executable": "cmd.exe",

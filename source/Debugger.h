@@ -214,9 +214,9 @@ public:
 	bool HasPendingCommand();
 
 	// Streams
-	int WriteStreamPacket(LPCTSTR aText, LPCSTR aType);
+	int WriteStreamPacket(LPCTSTR aText, LPCSTR aType, int aLength = -1);
 	bool OutputStdErr(LPCTSTR aText);
-	bool OutputStdOut(LPCTSTR aText);
+	bool OutputStdOut(LPCTSTR aText, int aLength = -1);
 
 	#define DEBUGGER_COMMAND(cmd)	int cmd(char **aArgV, int aArgCount, char *aTransactionId)
 	

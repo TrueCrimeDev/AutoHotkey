@@ -87,12 +87,12 @@ public:
 	void ClearItems();
 
 	// Script-visible members.
-	FResult get___Item(StrArg aKey, ResultToken &aRetVal);
-	FResult set___Item(ExprTokenType &aValue, StrArg aKey);
-	FResult Has(StrArg aKey, BOOL &aRetVal);
-	FResult Get(StrArg aKey, ExprTokenType *aDefault, ResultToken &aRetVal);
-	FResult Set(StrArg aKey, ExprTokenType &aValue);
-	FResult Delete(StrArg aKey, ResultToken &aRetVal);
+	FResult get___Item(ExprTokenType &aKey, ResultToken &aRetVal);
+	FResult set___Item(ExprTokenType &aValue, ExprTokenType &aKey);
+	FResult Has(ExprTokenType &aKey, BOOL &aRetVal);
+	FResult Get(ExprTokenType &aKey, ExprTokenType *aDefault, ResultToken &aRetVal);
+	FResult Set(ExprTokenType &aKey, ExprTokenType &aValue);
+	FResult Delete(ExprTokenType &aKey, ResultToken &aRetVal);
 	FResult Clear();
 	FResult Clone(IObject *&aRetVal);
 	FResult get_Count(UINT &aRetVal);
