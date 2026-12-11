@@ -95,6 +95,27 @@ def decoded(prop):
     return base64.b64decode(prop.text or "").decode("utf-8")
 
 
+class DebuggerPrint(unittest.TestCase):
+    def test_stdout_packet_preserves_embedded_nul_and_terminator(self):
+        with tempfile.TemporaryDirectory(prefix="ahk-debugger-print-") as folder:
+            script = Path(folder, "print.ahk")
+            script.write_text('Print("left" Chr(0) "右")\nPrint("{}", "a" Chr(0) "b")\n',
+                              encoding="utf-8")
+            session = StdioSession(script)
+            try:
+                self.assertEqual(session.packet().tag, "init")
+                response = session.command("run")
+                for expected in ("left\0右\n\0", "a\0b\n\0"):
+                    self.assertEqual(response.tag, "stream")
+                    self.assertEqual(response.get("type"), "stdout")
+                    self.assertEqual(base64.b64decode(response.text), expected.encode("utf-8"))
+                    response = session.packet()
+                self.assertEqual(response.get("status"), "stopped")
+                self.assertEqual(session.process.wait(timeout=DEADLINE), 0)
+            finally:
+                session.close()
+
+
 class DebuggerEval(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory(prefix="ahk-debugger-eval-")

@@ -2,6 +2,8 @@
 #include "defines.h"
 #include "globaldata.h"
 #include "script.h"
+#include "hotkey.h"
+#include "util.h"
 #include "ahkversion.h"
 #include "ts_api.h"
 #include "mcp_server.h"
@@ -691,6 +693,18 @@ wstring Fmt1Dec(ULONGLONG ms)
 const wchar_t MCP_SERVER_NAME[] = L"ahk-mcp";
 const wchar_t MCP_SERVER_VERSION[] = L"0.1.0";
 
+bool CheckWin32String(const wstring &value, LPCWSTR field, wstring &err_msg, size_t index = wstring::npos)
+{
+	if (value.find(L'\0') == wstring::npos)
+		return true;
+	err_msg = L"argument \"";
+	err_msg += field;
+	if (index != wstring::npos)
+		err_msg += L"[" + std::to_wstring(index) + L"]";
+	err_msg += L"\" cannot contain NUL";
+	return false;
+}
+
 // Fetches the "file" argument; returns its JVal (for echoing) or nullptr + err.
 const JVal *GetFileArg(const JVal &args, wstring &path, wstring &err_msg)
 {
@@ -700,7 +714,7 @@ const JVal *GetFileArg(const JVal &args, wstring &path, wstring &err_msg)
 		err_msg = L"missing or invalid required argument \"file\"";
 		return nullptr;
 	}
-	return v;
+	return CheckWin32String(path, L"file", err_msg) ? v : nullptr;
 }
 
 // Echo an argument the way the reference does — the original JSON value, so a
@@ -899,6 +913,65 @@ bool Tool_GetSourceContext(const JVal &args, wstring &out, wstring &err_msg)
 
 // --- source_outline / workspace_symbols (regex-equivalent line scans) -------
 
+struct OutlineScanner
+{
+	bool in_comment = false;
+	bool in_text = false;
+
+	wstring CodeLine(const wstring &line)
+	{
+		wstring t = TrimSpTab(line);
+		if (in_text)
+		{
+			if (!t.empty() && t.front() == L')')
+				in_text = false;
+			return {};
+		}
+		if (!t.compare(0, 2, L"/*"))
+			in_comment = true;
+		if (in_comment)
+		{
+			if (t.compare(0, 2, L"*/"))
+			{
+				in_comment = t.size() < 2 || t.compare(t.size() - 2, 2, L"*/") != 0;
+				return {};
+			}
+			in_comment = false;
+			t = TrimSpTab(t.substr(2));
+		}
+		if (t.empty() || t.front() == L';')
+			return {};
+		if (t.find(L';') != wstring::npos)
+		{
+			wchar_t quote = 0;
+			for (size_t pos = 0; pos < t.size(); ++pos)
+			{
+				wchar_t c = t[pos];
+				if (c == g_EscapeChar)
+					++pos;
+				else if (quote)
+				{
+					if (c == quote)
+						quote = 0;
+				}
+				else if (c == L'"' || c == L'\'')
+					quote = c;
+				else if (c == L';' && pos && (t[pos - 1] == L' ' || t[pos - 1] == L'\t'))
+				{
+					t.resize(pos);
+					break;
+				}
+			}
+		}
+		if (t.front() == L'(' && t[1] != L':' && t.find_first_of(L"()", 1) == wstring::npos)
+		{
+			in_text = true;
+			return {};
+		}
+		return t;
+	}
+};
+
 // i)^class\s+([A-Za-z_]\w*)
 bool MatchClassDecl(const wstring &t, wstring &name)
 {
@@ -931,8 +1004,15 @@ bool MatchClassDecl(const wstring &t, wstring &name)
 // parentheses (default values such as `x := F()`) and quoted strings.
 bool MatchFuncDecl(const wstring &t, wstring &name)
 {
-	size_t p = 0;
-	if (t.empty() || !IsIdentStart(t[0]))
+	size_t start = 0;
+	if (t.size() > 6 && IsPcreWs(t[6]) && !_wcsnicmp(t.c_str(), L"static", 6))
+	{
+		start = 7;
+		while (start < t.size() && IsPcreWs(t[start]))
+			++start;
+	}
+	size_t p = start;
+	if (p >= t.size() || !IsIdentStart(t[p]))
 		return false;
 	while (p < t.size() && IsIdentCont(t[p]))
 		++p;
@@ -966,7 +1046,7 @@ bool MatchFuncDecl(const wstring &t, wstring &name)
 		++p;
 	if (p + 1 < t.size() && t[p] == L'=' && t[p + 1] == L'>')
 	{
-		name = t.substr(0, name_end);
+		name = t.substr(start, name_end - start);
 		return true;
 	}
 	if (p >= t.size() || t[p] != L'{')
@@ -976,24 +1056,40 @@ bool MatchFuncDecl(const wstring &t, wstring &name)
 		++p;
 	if (p != t.size())
 		return false;
-	name = t.substr(0, name_end);
+	name = t.substr(start, name_end - start);
 	return true;
 }
 
-// ^(\S.*?)::  — earliest "::" at index >= 1, first char not \s.
 bool MatchHotkeyDecl(const wstring &t, wstring &name)
 {
 	if (t.size() < 3 || IsPcreWs(t[0]))
 		return false;
-	for (size_t p = 1; p + 1 < t.size(); ++p)
+	if (t.front() == L':')
 	{
-		if (t[p] == L':' && t[p + 1] == L':')
+		size_t start = 1;
+		while (start < t.size() && IS_HOTSTRING_OPTION(t[start]))
+			++start;
+		if (start < t.size() && t[start] == L':')
 		{
-			name = t.substr(0, p);
-			return true;
+			++start;
+			for (size_t p = t.find(L"::", start); p != wstring::npos; p = t.find(L"::", p + 1))
+				if (p > start && !CharIsEscaped(t.data() + p, t.data() + start))
+				{
+					name = t.substr(0, p);
+					return true;
+				}
 		}
 	}
-	return false;
+	size_t p = t.find(L"::", 1);
+	if (p == wstring::npos || p >= 256)
+		return false;
+	name = t.substr(0, p);
+	if (name.find(L"`;") == wstring::npos)
+		return Hotkey::TextInterpret(name.c_str(), nullptr, true) == OK;
+	wstring key = name;
+	for (size_t i = key.find(L"`;"); i != wstring::npos; i = key.find(L"`;", i + 1))
+		key.erase(i, 1);
+	return Hotkey::TextInterpret(key.c_str(), nullptr, true) == OK;
 }
 
 // ^([A-Za-z_]\w*):\s*$
@@ -1030,9 +1126,10 @@ bool Tool_SourceOutline(const JVal &args, wstring &out, wstring &err_msg)
 
 	wstring symbols;
 	__int64 count = 0;
+	OutlineScanner scanner;
 	for (size_t idx = 0; idx < lines.size(); ++idx)
 	{
-		wstring t = TrimSpTab(lines[idx]);
+		wstring t = scanner.CodeLine(lines[idx]);
 		LPCWSTR kind = nullptr;
 		wstring nm;
 		if (MatchClassDecl(t, nm))
@@ -1078,6 +1175,7 @@ void WsScanFile(WsScan &scan, const wstring &path)
 		return;
 	std::vector<wstring> lines;
 	SplitLines(u8, lines);
+	OutlineScanner scanner;
 	for (size_t idx = 0; idx < lines.size(); ++idx)
 	{
 		if (scan.count >= scan.max_n)
@@ -1085,7 +1183,7 @@ void WsScanFile(WsScan &scan, const wstring &path)
 			scan.truncated = true;
 			return;
 		}
-		wstring t = TrimSpTab(lines[idx]);
+		wstring t = scanner.CodeLine(lines[idx]);
 		LPCWSTR kind = nullptr;
 		wstring nm;
 		if (MatchClassDecl(t, nm))
@@ -1172,6 +1270,8 @@ bool Tool_WorkspaceSymbols(const JVal &args, wstring &out, wstring &err_msg)
 			err_msg = L"argument \"root\" is not a string";
 			return false;
 		}
+		if (!CheckWin32String(root, L"root", err_msg))
+			return false;
 	}
 	else
 	{
@@ -1267,11 +1367,15 @@ bool ToolEngine(const JVal &args, wstring &out, wstring &err_msg, LPCWSTR mode)
 		}
 	wstring cwd;
 	if (const JVal *v = args.Get(L"cwd"))
+	{
 		if (!JArgToString(v, cwd))
 		{
 			err_msg = L"argument \"cwd\" is not a string";
 			return false;
 		}
+		if (!CheckWin32String(cwd, L"cwd", err_msg))
+			return false;
+	}
 	wchar_t exe[MAX_PATH];
 	DWORD exe_len = GetModuleFileNameW(nullptr, exe, MAX_PATH);
 	if (!exe_len || exe_len >= MAX_PATH)
@@ -1292,10 +1396,15 @@ bool ToolEngine(const JVal &args, wstring &out, wstring &err_msg, LPCWSTR mode)
 			err_msg = L"argument \"args\" must be an array of strings";
 			return false;
 		}
-		for (auto &item : v->arr)
+		for (size_t i = 0; i < v->arr.size(); ++i)
 		{
+			const auto &item = v->arr[i];
 			if (item.kind == JVal::J_STR)
+			{
+				if (!CheckWin32String(item.str, L"args", err_msg, i))
+					return false;
 				AppendQuotedArg(cmd, item.str.c_str());
+			}
 			else if (item.kind == JVal::J_NUM)
 				AppendQuotedArg(cmd, item.num.c_str());
 			else

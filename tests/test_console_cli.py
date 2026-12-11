@@ -10,23 +10,13 @@ import sys
 import tempfile
 import unittest
 
+from console_version import expected_version
+
 EXE = Path(sys.argv.pop(1) if len(sys.argv) > 1 and not sys.argv[1].startswith("-")
            else "bin/AutoHotkey64.exe").resolve()
 
-
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def expected_version():
-    """RAW_AHK_VERSION and AHK_VERSION_N as pinned in source/ahkversion.h, so this
-    suite follows the fork's version bump instead of hard-coding an alpha number."""
-    text = (ROOT / "source/ahkversion.h").read_text(encoding="utf-8")
-    raw = re.search(r'#define RAW_AHK_VERSION "([^"]+)"', text).group(1)
-    nums = re.search(r"#define AHK_VERSION_N (\d+),(\d+),(\d+),(\d+)", text).groups()
-    return raw.split("+")[0], tuple(int(n) for n in nums)
-
-
-EXPECTED_VERSION, EXPECTED_VERSION_N = expected_version()
+EXPECTED_VERSION = expected_version()
 
 # Every option spelling ParseCmdLineArgs (source/AutoHotkey.cpp) accepts, written with
 # the value syntax --help shows for it. Derived from the parser by hand: a spelling the
@@ -120,7 +110,7 @@ class ConsoleCliTests(unittest.TestCase):
         info = json.loads(r.stdout)
         self.assertEqual(info["kind"], "capabilities")
         self.assertEqual(info["schema"], 1)
-        self.assertIn(EXPECTED_VERSION, info["version"])
+        self.assertEqual(info["version"], EXPECTED_VERSION)
         self.assertRegex(info["build"]["revision"], r"^(?:[0-9a-f]{7,40}(?:-dirty)?|unknown)$")
         self.assertTrue(info["build"]["compiler"])
         self.assertIn(info["build"]["architecture"], ("x64", "x86", "arm64"))
@@ -138,6 +128,45 @@ class ConsoleCliTests(unittest.TestCase):
                 self.assertIn(hint.lower(), r.stderr.lower())
                 self.assertIn("--help", r.stderr)
                 self.assertEqual(r.stdout, "")
+
+    def test_test_mode_keeps_explicit_exit_codes(self):
+        with tempfile.TemporaryDirectory(prefix="ahk-cli-") as td:
+            script = Path(td, "exit.ahk")
+            for code in (0, 7, 14):
+                script.write_text(f"Exit({code})\n", encoding="utf-8")
+                for flag in ("test", "/Test", "--test"):
+                    for diag in ("text", "json"):
+                        with self.subTest(code=code, flag=flag, diag=diag):
+                            r = self.run_cli(flag, f"/Diag={diag}", script)
+                            self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+                            status = "fail" if code else "pass"
+                            if diag == "json":
+                                self.assertEqual(json.loads(r.stdout), {"kind": "test", "status": status})
+                            else:
+                                self.assertEqual(r.stdout.strip(), "TEST " + status.upper())
+            script.write_text("ExitApp(14)\n", encoding="utf-8")
+            r = self.run_cli("test", script)
+            self.assertEqual((r.returncode, r.stdout), (14, ""))
+
+    def test_parse_only_flags_cannot_skip_execution_commands(self):
+        with tempfile.TemporaryDirectory(prefix="ahk-cli-") as td:
+            script = Path(td, "marker.ahk")
+            script.write_text('Print("RAN")\nExitApp(14)\n', encoding="utf-8")
+            for option in (("/validate",), ("/iLib", "unused.txt")):
+                for verb in ("run", "test", "--test", "repl", "mcp"):
+                    files = () if verb == "mcp" else (script,)
+                    for args in ((*option, verb), (verb, *option)):
+                        with self.subTest(args=args):
+                            r = self.run_cli(*args, *files)
+                            self.assertEqual(r.returncode, 64, r.stdout + r.stderr)
+                            self.assertIn("/validate", r.stderr)
+                            self.assertEqual(r.stdout, "")
+                r = self.run_cli(*option, script)
+                self.assertEqual((r.returncode, r.stdout), (0, ""))
+                r = self.run_cli(*option, "check", script)
+                self.assertEqual((r.returncode, r.stdout.strip()), (0, "CHECK PASS"))
+            r = self.run_cli("test", script, "/validate")
+            self.assertEqual((r.returncode, r.stdout.strip()), (14, "RAN"))
 
     def test_flags_before_verb_and_script_arguments(self):
         with tempfile.TemporaryDirectory(prefix="ahk-cli-") as td:
@@ -161,7 +190,7 @@ class ConsoleCliTests(unittest.TestCase):
             self.assertEqual(r.stdout.strip(), "script")
 
     @unittest.skipUnless(os.name == "nt", "Windows version resources")
-    def test_numeric_file_version_matches_ahkversion_h(self):
+    def test_file_and_product_versions_match_cli(self):
         version = ctypes.WinDLL("version", use_last_error=True)
         version.GetFileVersionInfoSizeW.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p]
         version.GetFileVersionInfoW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_uint, ctypes.c_void_p]
@@ -174,8 +203,15 @@ class ConsoleCliTests(unittest.TestCase):
         ptr, length = ctypes.c_void_p(), ctypes.c_uint()
         self.assertTrue(version.VerQueryValueW(buf, "\\", ctypes.byref(ptr), ctypes.byref(length)))
         fields = struct.unpack("13I", ctypes.string_at(ptr, 52))
-        ms, ls = fields[2:4]
-        self.assertEqual((ms >> 16, ms & 65535, ls >> 16, ls & 65535), EXPECTED_VERSION_N)
+        raw = json.loads(self.run_cli("--capabilities").stdout)["version"]
+        self.assertEqual(raw, EXPECTED_VERSION)
+        major, minor, alpha = map(int, re.fullmatch(r"(\d+)\.(\d+)-alpha\.(\d+)\+Console", raw).groups())
+        for name, (ms, ls) in (("FileVersion", fields[2:4]), ("ProductVersion", fields[4:6])):
+            with self.subTest(field=name):
+                self.assertEqual((ms >> 16, ms & 65535, ls >> 16, ls & 65535), (major, minor, 0, alpha))
+                key = "\\StringFileInfo\\040904b0\\" + name
+                self.assertTrue(version.VerQueryValueW(buf, key, ctypes.byref(ptr), ctypes.byref(length)))
+                self.assertEqual(ctypes.wstring_at(ptr), raw)
 
 
 if __name__ == "__main__":

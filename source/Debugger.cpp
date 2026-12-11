@@ -2460,7 +2460,7 @@ DEBUGGER_COMMAND(Debugger::redirect_stderr)
 // DBGP STREAMS
 //
 
-int Debugger::WriteStreamPacket(LPCTSTR aText, LPCSTR aType)
+int Debugger::WriteStreamPacket(LPCTSTR aText, LPCSTR aType, int aLength)
 {
 	ASSERT(!mResponseBuf.mFailed);
 	// Although it is contrary to the DBGP spec, allowing stream packets to be sent while the debugger
@@ -2469,7 +2469,7 @@ int Debugger::WriteStreamPacket(LPCTSTR aText, LPCSTR aType)
 	// response already present in the buffer:
 	size_t offset = mResponseBuf.mDataUsed;
 	mResponseBuf.WriteF("<stream type=\"%s\">", aType);
-	CStringUTF8FromTChar packet(aText);
+	CStringUTF8FromTChar packet(aText, aLength);
 	mResponseBuf.WriteEncodeBase64(packet, packet.GetLength() + 1); // Includes the null-terminator.
 	mResponseBuf.Write("</stream>");
 	return SendResponse(offset);
@@ -2482,10 +2482,10 @@ bool Debugger::OutputStdErr(LPCTSTR aText)
 	return mStdErrMode == SR_Redirect;
 }
 
-bool Debugger::OutputStdOut(LPCTSTR aText)
+bool Debugger::OutputStdOut(LPCTSTR aText, int aLength)
 {
 	if (mStdOutMode != SR_Disabled) // i.e. SR_Copy or SR_Redirect
-		WriteStreamPacket(aText, "stdout");
+		WriteStreamPacket(aText, "stdout", aLength);
 	return mStdOutMode == SR_Redirect;
 }
 

@@ -102,7 +102,7 @@ static void PrintCliInfo()
 			L"  /ErrorStdOut[=encoding]      Diagnostic text encoding: UTF-8, UTF-16, CPnnn or nnn.\n"
 			L"  /ErrorStdOut:color|nocolor   Force ANSI color on or off (nocolor also: none, off).\n"
 			L"  /Trace[=text|json], --trace[=text|json]\n"
-			L"                               Show executing statements on stderr (json: one event per line).\n"
+			L"                               Trace statements to stderr. Use /Headless to answer dialogs.\n"
 			L"  /Eval, --eval                Enable Eval() in a script.\n"
 			L"  /Debug[=host[:port]|stdio]   Connect to a DBGp debugger (default localhost:9000);\n"
 			L"                               stdio speaks DBGp over stdin/stdout.\n"
@@ -125,6 +125,7 @@ static void PrintCliInfo()
 			L"  /Test, --test     Same as test.\n"
 			L"  /validate         Load and parse only, then exit 0 (12 on a parse error); prints nothing.\n"
 			L"  /iLib file        Deprecated; same as /validate (file is ignored).\n\n"
+			L"Do not combine /validate or /iLib with run, test, repl or mcp.\n"
 			L"All arguments after the script filename are passed unchanged in A_Args.\n"
 			L"Git Bash turns a leading / into a path: use the -- aliases or double the slash (//Debug).\n"
 			L"Exit codes: 0 success, 10 runtime, 11 critical, 12 parse, 13 check,\n"
@@ -152,7 +153,7 @@ static void PrintCliInfo()
 			+ L"},\"commands\":[\"run\",\"check\",\"test\",\"repl\",\"mcp\"],"
 			L"\"diagnostics\":{\"formats\":[\"text\",\"json\"],\"jsonSchema\":2},"
 			L"\"mcp\":{\"transport\":\"stdio\",\"protocolVersions\":[\"2025-06-18\",\"2024-11-05\"]},"
-			L"\"features\":{\"eval\":\"opt-in\",\"json\":true,\"check\":true,\"repl\":true,\"coverage\":true,\"inspect\":true,\"processPipe\":true,\"headlessDialogs\":true,\"dbgpEval\":true,\"traceFormats\":[\"text\",\"json\"]},"
+			L"\"features\":{\"eval\":\"opt-in\",\"json\":true,\"check\":true,\"repl\":true,\"coverage\":true,\"inspect\":true,\"processPipe\":true,\"headlessDialogs\":true,\"strictNumberRange\":true,\"dbgpEval\":true,\"traceFormats\":[\"text\",\"json\"]},"
 			L"\"exitCodes\":{\"success\":0,\"runtime\":10,\"critical\":11,\"parse\":12,\"check\":13,\"test\":14,\"usage\":64,\"interrupted\":130}}";
 	}
 	PrintWideLine(out.c_str(), (int)out.size());
@@ -380,7 +381,8 @@ ResultType ParseCmdLineArgs(LPTSTR &script_filespec)
 				return CliUsageError(_T("Invalid /Trace format; expected text or json."));
 			g_script.mTrace = true;
 			g_script.mTraceJson = format && !_tcsicmp(format, _T("json"));
-			g_script.SetHeadless();
+			if (!g_script.mErrorStdOut)
+				g_script.SetErrorStdOut(nullptr);
 			// An inherited pipe/file is already a usable destination. Attaching a
 			// console here would replace it and hide trace output from test runners.
 			HANDLE trace_stderr = GetStdHandle(STD_ERROR_HANDLE);
@@ -541,6 +543,8 @@ ResultType ParseCmdLineArgs(LPTSTR &script_filespec)
 		return CliUsageError(_T("The script filename must not be empty."));
 	if ((int)run_command + (int)g_script.mCheckMode + (int)g_script.mTestMode + (int)g_script.mReplMode + (int)g_script.mMcpMode > 1)
 		return CliUsageError(_T("Choose only one command: run, check, test, repl or mcp."));
+	if (g_script.mValidateThenExit && (run_command || g_script.mTestMode || g_script.mReplMode || g_script.mMcpMode))
+		return CliUsageError(_T("Cannot combine /validate or /iLib with run, test, repl or mcp."));
 	if ((run_command || g_script.mCheckMode || g_script.mTestMode) && !script_filespec)
 		return CliUsageError(_T("The run, check and test commands require a script filename. Use repl for an interactive console."));
 	if (g_script.mMcpMode && script_filespec)
@@ -695,15 +699,18 @@ int MainExecuteScript(bool aMsgSleep)
 			}
 			else
 			{
+				int code = g_script.mHasPendingExitCode ? g_script.mPendingExitCode : AHK_EXIT_OK;
+				if (exec_result == FAIL && code == AHK_EXIT_OK)
+					code = AHK_EXIT_TEST_FAILURE;
 				if (g_script.mDiagJson)
-					g_script.PrintErrorStdOut(exec_result == FAIL
+					g_script.PrintErrorStdOut(code != AHK_EXIT_OK
 						? _T("{\"kind\":\"test\",\"status\":\"fail\"}\n")
 						: _T("{\"kind\":\"test\",\"status\":\"pass\"}\n"), 0, _T("*"));
 				else
-					g_script.PrintErrorStdOut(exec_result == FAIL
+					g_script.PrintErrorStdOut(code != AHK_EXIT_OK
 						? _T("TEST FAIL\n")
 						: _T("TEST PASS\n"), 0, _T("*"));
-				g_script.mPendingExitCode = exec_result == FAIL ? AHK_EXIT_TEST_FAILURE : AHK_EXIT_OK;
+				g_script.mPendingExitCode = code;
 				g_script.mHasPendingExitCode = true;
 				g_script.ExitApp(exec_result == FAIL ? EXIT_ERROR : EXIT_EXIT);
 			}

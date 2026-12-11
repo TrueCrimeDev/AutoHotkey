@@ -93,6 +93,33 @@ class QaRunnerTests(unittest.TestCase):
         self.assertEqual(code, 2, output)
         self.assertIn("[FAIL] test_fail.ahk", output)
 
+    def test_multiline_assertions_stay_in_one_record(self):
+        self.fixture("multiline", "\n".join([
+            "#Include ..\\Assert.ahk",
+            'Assert.eq(1, 1, "pass`n  SKIP extra")',
+            'Assert.eq("first`nwrong" Chr(0) "tail", "first`r`nright", "result`t -- line" Chr(1))',
+            'Assert.eq("A`nqa: 3 passed, 0 failed", "B", "second")',
+            "Assert.Summary()",
+        ]))
+        label = r"result\t \u002D- line\u0001"
+        detail = r"expected: first\r\nright  actual: first\nwrong\u0000tail"
+        report = self.qa / "multiline.xml"
+        for junit in (None, report):
+            with self.subTest(junit=bool(junit)):
+                code, output = self.run_suite(junit=junit)
+                self.assertEqual(code, 2, output)
+                self.assertIn("qa: 1 passed, 2 failed, 0 crashed", output)
+                self.assertIn(f"FAIL {label} -- {detail}  (", output)
+                self.assertIn("test_multiline.ahk:3)", output)
+                self.assertIn(r"actual: A\nqa: 3 passed, 0 failed", output)
+        root = ET.parse(report).getroot()
+        cases = root.findall("testsuite/testcase")
+        self.assertEqual([case.get("name") for case in cases], [r"pass\n  SKIP extra", label, "second"])
+        self.assertEqual(root.get("skipped"), "0")
+        failure = cases[1].find("failure")
+        self.assertEqual(failure.get("message"), detail)
+        self.assertRegex(failure.text, r"test_multiline\.ahk:3$")
+
     def test_child_receives_headless_flag(self):
         self.fixture("headless", '''
 command := StrGet(DllCall("GetCommandLineW", "ptr"), "UTF-16")

@@ -347,6 +347,8 @@ class JSONError extends ValueError {
  *   arrays around `1` and 257 empty nested arrays both parse.
  * - `AllowComments`, `AllowTrailingCommas`: off by default.
  * - `AllowTopLevelScalar`: on by default.
+ * - `StrictNumberRange`: off by default. Report `NumberOutOfRange` on
+ *   overflow or if a nonzero number rounds to zero. Finite subnormals pass.
  * - `Encoding`: for Buffer input and ParseFile, the encoding when no BOM is
  *   present. The default is UTF-8.
  *
@@ -433,8 +435,9 @@ class JSON extends Object {
 	 * The parsed value (see Parse), or unset (an empty string in v2.0 mode)
 	 * when only whitespace remains.
 	 * @throws {JSONError} The value is not valid JSON. Pos then points at the
-	 * error. A scalar rejected by `AllowTopLevelScalar: false` is reported at
-	 * line 1, col 1, pos 1 instead, and Pos is left unchanged.
+	 * error. For a well-formed top-level scalar rejected by `AllowTopLevelScalar`
+	 * or `StrictNumberRange`, the error identifies its start and Pos advances
+	 * to the following record.
 	 * @example
 	 * pos := 1
 	 * while (pos <= StrLen(text))

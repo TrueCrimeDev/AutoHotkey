@@ -29,12 +29,9 @@ NATIVE_ONLY_TOOLS = {"check", "run", "test"}
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
-def expected_version():
-    """RAW_AHK_VERSION from source/ahkversion.h without its +metadata suffix, read as
-    tests/test_console_cli.py reads it, so a version bump needs no test edit."""
-    with open(os.path.join(REPO, "source", "ahkversion.h"), encoding="utf-8") as f:
-        return re.search(r'#define RAW_AHK_VERSION "([^"]+)"', f.read()).group(1).split("+")[0]
-EXPECTED_VERSION = expected_version()
+sys.path.insert(0, os.path.join(REPO, "tests"))
+from console_version import expected_version
+EXPECTED_VERSION = expected_version().split("+")[0]
 
 passed = failed = 0
 def check(label, ok, detail=""):

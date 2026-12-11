@@ -22,7 +22,7 @@ class Assert {
         if (actual == expected)
             Assert.pass(label)
         else
-            Assert.fail(label, Format("expected: {}  actual: {}", expected, actual))
+            Assert.fail(label, "expected: " expected "  actual: " actual)
     }
 
     ; The value must be truthy (non-zero, non-empty).
@@ -47,7 +47,7 @@ class Assert {
             fn()
         } catch as e {
             if (msgPart != "" && !InStr(e.Message, msgPart))
-                Assert.fail(label, Format("threw but message '{}' lacks '{}'", e.Message, msgPart))
+                Assert.fail(label, "threw but message '" e.Message "' lacks '" msgPart "'")
             else
                 Assert.pass(label)
             return
@@ -69,15 +69,32 @@ class Assert {
     static pass(label) {
         Assert.passed += 1
         if Assert.report
-            Print("  PASS {}", label)
+            Print("  PASS {}", Assert.RecordField(label))
+    }
+
+    static RecordField(text) {
+        static escapes := Map(9, "\t", 10, "\n", 13, "\r", 92, "\\")
+        static control := "[\x00-\x1F\x7F-\x9F\x{2028}\x{2029}]"
+        local start := 1, result := "", pos, code
+        if !RegExMatch(text, control)
+            return text
+        while pos := RegExMatch(text, control "|\\", , start) {
+            code := Ord(SubStr(text, pos, 1))
+            result .= SubStr(text, start, pos - start)
+            result .= escapes.Has(code) ? escapes[code] : Format("\u{:04X}", code)
+            start := pos + 1
+        }
+        return result SubStr(text, start)
     }
 
     ; Counts one failure and prints its detail line. The location is two
     ; frames up: the test line that called the assertion method.
     static fail(label, detail) {
+        local where, name
         Assert.failed += 1
         where := Error("", -2)
-        Print("  FAIL {} -- {}  ({}:{})", label, detail, where.File, where.Line)
+        name := RegExReplace(Assert.RecordField(label), "(?<= )--(?= |$)", "\u002D-")
+        Print("  FAIL {} -- {}  ({}:{})", name, Assert.RecordField(detail), where.File, where.Line)
     }
 
     static Summary() {

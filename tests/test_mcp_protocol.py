@@ -54,6 +54,73 @@ class McpProtocolTests(unittest.TestCase):
             self.assertIn(name, names)
         self.assertEqual(names, sorted(names))
 
+    def test_win32_fields_reject_nul_without_dispatch_or_id_truncation(self):
+        with tempfile.TemporaryDirectory(prefix="ahk-mcp-") as td:
+            script = Path(td, "probe.ahk")
+            marker = Path(td, "ran.txt")
+            script.write_text('FileAppend("ran", A_ScriptDir "\\ran.txt")\n', encoding="utf-8")
+            cases = [(name, "file", {"file": str(script) + "\0suffix", "line": 1})
+                     for name in ("run", "test", "check", "source_outline", "get_source_context", "ast_outline")]
+            cases += [
+                ("run", "cwd", {"file": str(script), "cwd": td + "\0suffix"}),
+                ("run", "args[1]", {"file": str(script), "args": ["valid", "a\0b"]}),
+                ("workspace_symbols", "root", {"root": td + "\0suffix"}),
+            ]
+            calls = [request("tools/call", id=f"probe\0{i}", params={"name": name, "arguments": args})
+                     for i, (name, _, args) in enumerate(cases)]
+            rows = self.exchange(*calls, request(id="after\0error"))
+            self.assertEqual(len(rows), len(cases) + 1)
+            self.assertFalse(marker.exists(), "rejected input ran the prefix script")
+            for row, call, (name, field, _) in zip(rows, calls, cases):
+                with self.subTest(tool=name, field=field):
+                    self.assertEqual(row["id"], call["id"])
+                    self.assertEqual(row["error"]["code"], -32603)
+                    self.assertIn(field, row["error"]["message"])
+                    self.assertIn("NUL", row["error"]["message"])
+            self.assertEqual(rows[-1], {"jsonrpc": "2.0", "id": "after\0error", "result": {}})
+
+    def test_outline_distinguishes_declarations_from_literal_text(self):
+        with tempfile.TemporaryDirectory(prefix="ahk-mcp-") as td:
+            script = Path(td).resolve() / "outline.ahk"
+            script.write_text("\n".join([
+                "; F2::comment", 'Print("a::b")', "Print('a::b')", 'x := 1  ; F3::comment',
+                "/*", "Ghost() => 1", "F4::ignored", "*/",
+                's := "', "(LTrim", "F5::inside text", "class Ghost {", ')"',
+                "class MathTest {", "  static Twice(n) => n * 2", '  Static Other(v := "::") {',
+                "    return v", "  }", "}", 'F6::Print("::")', "CapsLock & x Up::return",
+                "::btw::by the way", ":*:don't::do not", "'::return", "Last() => 42", "`;::return",
+            ]) + "\n", encoding="utf-8")
+            expected = [("class", "MathTest", 14), ("function", "Twice", 15),
+                        ("function", "Other", 16), ("hotkey", "F6", 20),
+                        ("hotkey", "CapsLock & x Up", 21), ("hotkey", "::btw", 22),
+                        ("hotkey", ":*:don't", 23), ("hotkey", "'", 24),
+                        ("function", "Last", 25), ("hotkey", "`;", 26)]
+            cli = Path(__file__).resolve().parents[1] / "debugger-tool" / "mcp-ahk" / "cli.ahk"
+            for name, field, path in (("source_outline", "file", str(script)),
+                                      ("workspace_symbols", "root", str(script.parent))):
+                with self.subTest(tool=name):
+                    result = self.call_tool(name, **{field: path})
+                    actual = [(s["kind"], s["name"], s["line"]) for s in result["symbols"]]
+                    self.assertEqual(actual, [s for s in expected if field == "file" or s[0] != "hotkey"])
+                    ref = subprocess.run([str(EXE), "/Headless", str(cli), name, path, "--raw"],
+                                         capture_output=True, encoding="utf-8", timeout=8,
+                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                    self.assertEqual(ref.returncode, 0, ref.stderr)
+                    self.assertEqual(json.loads(ref.stdout), result)
+
+    def test_outline_keeps_quoted_semicolons_while_editing(self):
+        with tempfile.TemporaryDirectory(prefix="ahk-mcp-") as td:
+            script = Path(td, "editing.ahk")
+            script.write_text('example(x := "a ; b") => x\n'
+                              "static Other(x := 'a ; b') { ; comment\n}\n"
+                              '; ::hidden::ignored\n; `;::return\n', encoding="utf-8")
+            for name, field, path in (("source_outline", "file", str(script)),
+                                      ("workspace_symbols", "root", td)):
+                with self.subTest(tool=name):
+                    result = self.call_tool(name, **{field: path})
+                    self.assertEqual([(s["name"], s["line"]) for s in result["symbols"]],
+                                     [("example", 1), ("Other", 2)])
+
     def test_server_status_tool_count_matches_discovery(self):
         rows = self.exchange(
             request("tools/list", id="list"),

@@ -98,6 +98,133 @@ try {
 ''', launcher, sleeper)
         self.assertEqual(lines, ["parent:0", "descendant:0"])
 
+    def test_send_and_sendline_preserve_embedded_nuls_and_unicode(self):
+        echo = self.script("echo.py", "import sys\nsys.stdout.buffer.write(sys.stdin.buffer.read())\n")
+        lines = self.ahk('''
+global p := ProcessPipe(A_Args[1], ["-I", A_Args[2]])
+global text := "A" Chr(0) Chr(0x00E9), reply
+try {
+    p.Send(text, 2)
+    p.SendLine("B" Chr(0) Chr(0x65E5), 2)
+    p.SendLine(42)
+    p.Close()
+    reply := p.ReadLine(4)
+    Print(StrLen(reply))
+    Print(Ord(SubStr(reply, 3, 1)))
+    Print(Ord(SubStr(reply, 6, 1)))
+    Print(p.ReadLine(4))
+    Print(p.Wait(3))
+} finally {
+    p.Kill()
+}
+''', sys.executable, echo)
+        self.assertEqual(lines, ["6", "233", "26085", "42", "0"])
+
+    def test_immediate_reads_drain_queued_stdout_and_stderr(self):
+        child = self.script("queued.ahk", '''
+global text := "x"
+Loop 17
+    text .= text
+FileAppend(text Chr(13) Chr(10), "*", "UTF-8-RAW")
+FileAppend(text "!", "**", "UTF-8-RAW")
+''')
+        lines = self.ahk('''
+global mode, p, result
+for mode in ["read", "timed", "stderr", "line"] {
+    p := ProcessPipe(A_AhkPath, ["/Headless", "/ErrorStdOut", A_Args[1]])
+    try {
+        Loop 400 {
+            if !p.Running
+                break
+            Sleep(5)
+        }
+        if p.ExitCode != 0
+            ExitApp(1)
+        switch mode {
+            case "read": result := p.Read()
+            case "timed": result := p.Read(0)
+            case "stderr": result := p.ReadStdErr()
+            case "line": result := p.ReadLine(0)
+        }
+        Print("{}:{}:{}", mode, StrLen(result), Ord(SubStr(result, -1)))
+        if mode = "stderr" {
+            if p.ReadStdErr() != ""
+                ExitApp(2)
+        } else if !p.AtEOF || p.Read() != ""
+            ExitApp(3)
+    } finally {
+        p.Kill()
+    }
+}
+''', child)
+        self.assertEqual(lines, ["read:131074:10", "timed:131074:10", "stderr:131073:33", "line:131072:120"])
+
+    def test_line_cursor_handles_compaction_empty_lines_and_bulk_reads(self):
+        child = self.script("lines.ahk", '''
+global text := ""
+Loop 8192
+    text .= A_Index Chr(13) Chr(10)
+FileAppend(text Chr(10) "last" Chr(10) "tail", "*", "UTF-8-RAW")
+''')
+        lines = self.ahk('''
+global p, mode
+for mode in ["line", "bulk"] {
+    p := ProcessPipe(A_AhkPath, ["/Headless", "/ErrorStdOut", A_Args[1]])
+    if p.Wait(3) != 0
+        ExitApp(1)
+    Loop 8192 {
+        if p.ReadLine(0) != A_Index
+            ExitApp(2)
+    }
+    if p.ReadLine(0) != "" || p.AtEOF
+        ExitApp(3)
+    if mode = "line" {
+        Print(p.ReadLine(0))
+        Print(p.ReadLine(0))
+    } else
+        Print(p.Read(0))
+    if !p.AtEOF || p.ReadLine(0) != ""
+        ExitApp(4)
+}
+''', child)
+        self.assertEqual(lines, ["last", "tail", "last", "tail"])
+
+    def test_timed_out_line_preserves_partial_utf8_and_cursor(self):
+        child = self.script("split.ahk", '''
+global chunk := Buffer(65537, 120), handle := DllCall("GetStdHandle", "Int", -11, "Ptr")
+global written := 0
+NumPut("UChar", 0xF0, "UChar", 0x9F, chunk, 65535)
+DllCall("WriteFile", "Ptr", handle, "Ptr", chunk, "UInt", chunk.Size, "UInt*", &written, "Ptr", 0)
+FileAppend("ready", "**", "UTF-8-RAW")
+FileOpen("*", "r", "UTF-8").ReadLine()
+NumPut("UChar", 0x99, "UChar", 0x82, "UChar", 13, "UChar", 10, chunk)
+DllCall("WriteFile", "Ptr", handle, "Ptr", chunk, "UInt", 4, "UInt*", &written, "Ptr", 0)
+''')
+        lines = self.ahk('''
+global p := ProcessPipe(A_AhkPath, ["/Headless", "/ErrorStdOut", A_Args[1]])
+global text
+try {
+    Loop 400 {
+        if p.ReadStdErr() = "ready"
+            break
+        Sleep(5)
+    }
+    try {
+        p.ReadLine(0)
+        ExitApp(1)
+    } catch TimeoutError {
+        p.SendLine("continue")
+    }
+    text := p.ReadLine(3)
+    Print(StrLen(text))
+    Print(SubStr(text, -2) == Chr(0x1F642))
+    Print(p.Wait(3))
+} finally {
+    p.Kill()
+}
+''', child)
+        self.assertEqual(lines, ["65537", "1", "0"])
+
     def test_busy_pipe_yields_to_wait_timeout(self):
         child = self.script("flood.ahk", '''
 chunk := Buffer(32 * 1024 * 1024, 120)

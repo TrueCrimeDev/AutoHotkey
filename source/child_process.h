@@ -9,6 +9,7 @@
 // mcp verb's check/run/test tools.
 class ChildProcess
 {
+	static constexpr DWORD pipe_size = 1 << 20;
 public:
 	ChildProcess() = default;
 	~ChildProcess();
@@ -36,6 +37,7 @@ public:
 	// UTF-8 tails carry across slices. Never waits for more bytes; callers must
 	// check deadlines and yield between slices even if output keeps arriving.
 	bool Pump(DWORD aBytesPerStream = 64 * 1024);
+	bool PumpAvailable() { return Pump(pipe_size); }
 	bool OutEof() const { return mOutEof; }
 	bool ErrEof() const { return mErrEof; }
 	void SetOutputLimit(size_t aBytes) { mOutputLimit = aBytes; }
