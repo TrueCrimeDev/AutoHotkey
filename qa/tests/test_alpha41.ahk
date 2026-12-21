@@ -3,7 +3,9 @@
 ; v2.1-alpha.41 = 6b94344c, released 2026-12-20), merged into the fork as
 ; 8e595dea. Every fact below was verified against 2.1-alpha.41+Console; the
 ; "OLD:" note on a section records what 2.1-alpha.40+Console (61e6223f) did,
-; so an assert that only passes here is genuinely pinning the change.
+; so an assert that only passes here is genuinely pinning the change. Nine
+; of the ten asserts fail on 61e6223f (run from a copy with #Requires
+; lowered); the reported line of a sub-module error passes there too.
 ;
 ; Not pinned: module-specific hotkey directives and #Hotstring options
 ; (48ddd3ba), which need keyboard input to observe, #StructPack across a
@@ -36,20 +38,20 @@ r := RunSnippet(Lines(
     "Print('Gamma')"))
 Assert.eq(r.code " " r.out, "0 main`nAlpha`nBeta`nGamma`n", "__Main runs first, then sub-modules in order of definition")
 
-; 2. #Import runs the imported module before the importing one, even when it
-;    is defined later.
-; OLD (alpha.40): "B start, A body" (B was created last, so it ran first, and
-;      A ran only when GetF was referenced).
+; 2. #Import runs the imported module before the importing one.
+; OLD (alpha.40): "A start, B body, init" (A was created last, so it ran
+;      first, and B ran only when GetF was referenced).
 r := RunSnippet(Lines(
     "#Module B",
-    "#Import A {GetF}",
-    "Print('B start')",
-    "Print(GetF())",
-    "#Module A",
-    "Print('A body')",
+    "Print('B body')",
     "state := 'init'",
-    "GetF() => state"))
-Assert.eq(r.code " " r.out, "0 A body`nB start`ninit`n", "#Import runs the imported module before the current one")
+    "GetF() => state",
+    "#Module A",
+    "#Import B {GetF}",
+    "Print('A start')",
+    "f := GetF",
+    "Print(f())"))
+Assert.eq(r.code " " r.out, "0 B body`nA start`ninit`n", "#Import runs the imported module before the current one")
 
 ; 3. *Lazy leaves the module until its first reference; *NoRun does not run
 ;    it for the import at all, so the variable is unset when read, and the
@@ -72,7 +74,9 @@ r := RunSnippet(Lines(
     "    Print(Type(e))"))
 Assert.eq(r.code " " r.out, "0 main start`nB body`n5`nUnsetError`nC body`n", "#Import *Lazy runs on first reference, *NoRun not at all")
 
-; 4. `Loop r` and `(r)` run the module r is lazily imported from (c678a565).
+; 4. `Loop r` runs the module r is lazily imported from (c678a565).
+; OLD (alpha.40): "Invalid import" (exit 12), as for section 3, so this does
+;      not isolate c678a565 from the *Lazy option itself.
 r := RunSnippet(Lines(
     "#Module A",
     "#Import B *Lazy {r}",
@@ -112,5 +116,15 @@ r := RunSnippet(Lines(
     "}",
     "Print(FileExist(A_ScriptDir '\*.ahk') != '')"))
 Assert.eq(r.code " " r.out, "0 ValueError: Parameter #1 of FileGetSize is invalid.`nValueError: Parameter #1 of FileGetTime is invalid.`n1`n", "FileGetSize and FileGetTime reject wildcards")
+
+; 8. The fork's exit-code contract holds in a sub-module body, which now
+;    runs in its own thread after __Main: an uncaught error is exit 10 at
+;    its own line, and ExitApp(3) is exit 3. Same codes and line on
+;    alpha.40, where the sub-module ran first and "main" was never printed.
+r := RunSnippet(Lines("Print('main')", "#Module M", "throw Error('boom')"))
+Assert.eq(r.code " " SubStr(r.out, 1, 5), "10 main`n", "an uncaught error in a sub-module body exits 10")
+Assert.truthy(InStr(r.out, "(3) : ==> boom"), "and is reported at its own line")
+r := RunSnippet(Lines("Print('main')", "#Module M", "ExitApp(3)"))
+Assert.eq(r.code " " r.out, "3 main`n", "ExitApp in a sub-module body keeps its code")
 
 Assert.Summary()

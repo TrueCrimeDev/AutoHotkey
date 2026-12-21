@@ -1256,10 +1256,18 @@ unlogged loop session between 3 and now.)
   `FileGetSize`/`FileGetTime` throw `ValueError` on a wildcard. A file
   opened with `w-rwd` already reported `FileExist`/`FileGetAttrib` "A" on
   alpha.40, so the locked-file fixes are not pinned.
-- `qa/tests/test_alpha41.ahk` (7 asserts). `test_alpha33.ahk` section 9 and
-  `test_alpha40.ahk` section 2 pinned the old order and were moved to the
-  new one; they were the gate's only two failures on the merge build
-  (17/18, qa 1072 passed and 2 failed).
+- `qa/tests/test_alpha41.ahk` (8 sections, 10 asserts; 9 fail on
+  `61e6223f` from a copy with `#Requires` lowered). `test_alpha33.ahk`
+  section 9 and `test_alpha40.ahk` section 2 pinned the old order and were
+  the gate's only two failures on the merge build (17/18, qa 1072 passed
+  and 2 failed); section 9 has the new order and section 2 imports with
+  `*Lazy` so the reference still runs the module.
+- A sub-module body now runs in its own thread after `__Main`. Probed on
+  both engines: an uncaught error there exits 10 at its own line (`run`,
+  `test`, `--diag=json`), `ExitApp(3)` exits 3, and `--coverage=` records
+  every sub-module line. No difference but `main` printing first.
+- Final, MSVC x64: gate 18/18, qa 1084/1084 across 24 files, `check_all`
+  122/122. Not run: Win32, mingw, `conformance_native.py`, hook tests.
 - Version string to `2.1-alpha.41+Console` in the same files as `adb06055`;
   `docs/alpha/v2.1-alpha.41.md` added, and the alpha.21 note and example
   say that alpha.41 changed the order they describe.

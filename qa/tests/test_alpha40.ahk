@@ -42,24 +42,25 @@ r := RunSnippet(Lines(
 Assert.eq(r.code " " r.out, "0 assign throws`ndone`n", "a standalone ternary permits either branch to return unset")
 
 ; 2. Reading an imported function as a value runs its module first
-;    (0b4e96b3). Since alpha.41 the #Import itself runs B before A; on
-;    alpha.40 A (created last) ran first and the output was
-;    "A start, B body, init".
+;    (0b4e96b3). Since alpha.41 a plain #Import runs B before A, so the
+;    import is *Lazy here (new in alpha.41) to leave B to the reference.
+;    On alpha.40 the plain import gave the same output, A being created
+;    last and so run first.
 ; OLD (alpha.39): the reference was resolved at load time without running
 ;      B, so f() ran before B's body: "This global variable has not been
 ;      assigned a value." (exit 10).
 r := RunSnippet(Lines(
     "#Requires AutoHotkey v2.1-alpha.39",
+    "#Module A",
+    "#Import B *Lazy {GetF}",
+    "Print('A start')",
+    "f := GetF",
+    "Print(f())",
     "#Module B",
     "Print('B body')",
     "state := 'init'",
-    "GetF() => state",
-    "#Module A",
-    "#Import B {GetF}",
-    "Print('A start')",
-    "f := GetF",
-    "Print(f())"))
-Assert.eq(r.code " " r.out, "0 B body`nA start`ninit`n", "a reference to an imported function runs the module it comes from")
+    "GetF() => state"))
+Assert.eq(r.code " " r.out, "0 A start`nB body`ninit`n", "a reference to an imported function runs the module it comes from")
 
 ; 3. CallbackCreate with Float32/Float64 parameters and return values
 ;    (2ac6bb1f). x64 passes the first four floating-point arguments in
