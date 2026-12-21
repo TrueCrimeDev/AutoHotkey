@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-A native AutoHotkey `2.1-alpha.40+Console` fork. The engine supplies shell
+A native AutoHotkey `2.1-alpha.41+Console` fork. The engine supplies shell
 commands, structured diagnostics, Eval, JSON, Inspect, ProcessPipe, source
 introspection, coverage, and an MCP server. The TypeScript debugger integrations
 under `debugger-tool/` are separate consumers of the engine's DBGp protocol.
@@ -451,14 +451,24 @@ DBGp commands: `run`, `step_into`, `step_over`, `breakpoint_set`, `property_get`
 
 ---
 
-# Current State & Open Items (updated 2026-12-07)
+# Current State & Open Items (updated 2026-12-21)
 
-- Target language version: `2.1-alpha.40+Console`, based on the upstream tag
-  `v2.1-alpha.40` (`9d0f7605`, released 2026-12-06), merged as `80957d1e`
-  (PR #43, branch `m1/upstream-alpha40`); the version string followed in
-  `adb06055`. Release notes for alpha.21-40 are
-  in `docs/alpha/`. How each alpha merged, the regressions it brought and
-  the fork's fixes are in WORKLOG Sessions 17-22 and 25.
+- Target language version: `2.1-alpha.41+Console`, based on the upstream tag
+  `v2.1-alpha.41` (`6b94344c`, released 2026-12-20), merged as `8e595dea`
+  (branch `m1/upstream-alpha41`, local only as of 2026-12-21). Alpha.40
+  (`9d0f7605`) came in as `80957d1e` (PR #43). Release notes for
+  alpha.21-41 are in `docs/alpha/`. How each alpha merged, the regressions
+  it brought and the fork's fixes are in WORKLOG Sessions 17-22, 25 and 26.
+- The alpha.41 engine is built only in the merge worktree
+  (`out/msvc/x64/`, MSVC x64); `bin/` still holds alpha.40 until it is
+  replaced, and Win32 and mingw have not been built for alpha.41.
+- Alpha.41 changed module startup: `__Main` runs first, an `#Import` runs
+  the imported module before the importing one (unless `*Lazy` or
+  `*NoRun`), sub-modules nothing imports run after `__Main` in order of
+  definition, and each sub-module runs in its own thread. Hotkey directives
+  and `#Hotstring` options apply only inside their own module. Upstream
+  replaced `ScriptModule::mPrev` with `mNext` from `mFirstModule`, which
+  the fork's `GetLine` and coverage now walk.
 - Always verify the actual executable's `--version` and hash; `bin/` may be
   stale. Since 2026-12-07 all four `bin/AutoHotkey{64,32}{,Console}.exe` are
   the local MSVC build of `adb06055` (alpha.40). The only older engines kept
@@ -535,7 +545,8 @@ Open items:
   Print copy of that example on `f14d74270a2b` runs `NeverUsed`, `Formatter`,
   `Logger`, then `__Main`). Rechecked on alpha.39: module bodies run in
   reverse order of creation, `__Main` last, and an `#Import` does not
-  reorder them.
+  reorder them. Alpha.41 changed the order (`__Main` first; see above);
+  modules still all run at startup, and section 9 pins the new order.
 - [x] FIXED 2026-11-16 (`ac51392e`): `/Headless` did not suppress `MsgBox`,
   `InputBox`, `FileSelect` or `DirSelect`. Each now answers as Enter would
   (Cancel for the file dialogs) and reports through

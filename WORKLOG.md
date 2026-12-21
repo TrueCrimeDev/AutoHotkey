@@ -1230,3 +1230,39 @@ unlogged loop session between 3 and now.)
   (MSVC x64 and Win32, mingw x64, the first build of the `x64stub.s` port),
   test and debugger-clients job; release and badge skipped, as on any
   non-tag run.
+
+### Session 26 (2026-12-21) — upstream v2.1-alpha.41 merge
+
+- Merged the `v2.1-alpha.41` tag (`6b94344c`, released 2026-12-20) on
+  `m1/upstream-alpha41` as `8e595dea`, branched from `alpha` at `61e6223f`
+  in a separate worktree (`AutoHotkey-wt-alpha41`): 16 commits after
+  alpha.40, including the v2.0.34 merge and v2.0.35's four fixes. Not
+  pushed.
+- Left out: the `help` and `packaging/content/UX` submodule bumps and
+  upstream's README changes. No new source file and nothing under
+  `source/libx64call`, so CMake and `x64stub.s` are unchanged.
+- Conflicts: `hotkey.cpp` keeps `FR_FAIL` in `BIF_Hotstring` (`d5a83a86`;
+  upstream still returns `FAIL`) with upstream's
+  `ParseOptions(name, Defaults().HS)`; `script.h` keeps both sides.
+- Upstream replaced `ScriptModule::mPrev` with `mNext` from
+  `mFirstModule`. `Script::GetLine` (`error.cpp`) and coverage's line
+  collection walk it forward; `LastModule()` became `FirstModule()`.
+- Probed each changelog item on `61e6223f` (`bin/`) and the merge build.
+  Startup order went from `Gamma, Beta, Alpha, main` to
+  `main, Alpha, Beta, Gamma`; an `#Import` runs the imported module before
+  the importer; `*Lazy` and `*NoRun` are "Invalid import" on alpha.40; a
+  sub-module's `DetectHiddenWindows`/`SetTitleMatchMode` no longer reach
+  `__Main`; `Mod(-0x8000000000000000, -1)` is 0 (was exit 11, 0xC0000095);
+  `FileGetSize`/`FileGetTime` throw `ValueError` on a wildcard. A file
+  opened with `w-rwd` already reported `FileExist`/`FileGetAttrib` "A" on
+  alpha.40, so the locked-file fixes are not pinned.
+- `qa/tests/test_alpha41.ahk` (7 asserts). `test_alpha33.ahk` section 9 and
+  `test_alpha40.ahk` section 2 pinned the old order and were moved to the
+  new one; they were the gate's only two failures on the merge build
+  (17/18, qa 1072 passed and 2 failed).
+- Version string to `2.1-alpha.41+Console` in the same files as `adb06055`;
+  `docs/alpha/v2.1-alpha.41.md` added, and the alpha.21 note and example
+  say that alpha.41 changed the order they describe.
+- Built MSVC x64 only (VS 2022 Build Tools 14.44, CMake/Ninja) into the
+  worktree's `out/msvc/x64/`. `bin/` not touched; Win32 and mingw not
+  built.
