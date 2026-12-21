@@ -1267,7 +1267,12 @@ unlogged loop session between 3 and now.)
   `test`, `--diag=json`), `ExitApp(3)` exits 3, and `--coverage=` records
   every sub-module line. No difference but `main` printing first.
 - Final, MSVC x64: gate 18/18, qa 1084/1084 across 24 files, `check_all`
-  122/122. Not run: Win32, mingw, `conformance_native.py`, hook tests.
+  122/122. Win32 (built from `45e56917`): gate 18/18, qa 1083/1083. Hook
+  tests 171/171 on the new `bin/`. Not run: mingw, `conformance_native.py`.
+- All four `bin/` engines replaced with these builds (sha256
+  `ec1da7e40f182e53` x64 GUI, `0ab86f284e8203a9` x64 Console,
+  `321d5ff38ed877c8` Win32 GUI, `860397a7d5360eed` Win32 Console); the
+  alpha.40 four are `bin/*.61e6223f.bak`.
 - Version string to `2.1-alpha.41+Console` in the same files as `adb06055`;
   `docs/alpha/v2.1-alpha.41.md` added, and the alpha.21 note and example
   say that alpha.41 changed the order they describe.
