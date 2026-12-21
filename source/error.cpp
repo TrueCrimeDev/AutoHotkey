@@ -1653,7 +1653,7 @@ Line *Script::GetLine(LPCTSTR aFile, int aNumber, Line *aCandidate)
 			break;
 	if (!aCandidate || aCandidate->mFileIndex != file_index || aCandidate->mLineNumber != aNumber) // Keep aLine if it matches, in case of multiple Lines with the same number.
 	{
-		for (auto mod = mLastModule; mod; mod = mod->mPrev)
+		for (auto mod = mFirstModule; mod; mod = mod->mNext)
 		{
 			for (Line *line = mod->mFirstLine; line; line = line->mNextLine)
 			{

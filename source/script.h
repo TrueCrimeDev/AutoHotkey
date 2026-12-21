@@ -293,7 +293,8 @@ FResult ControlGetClassNN(HWND aWindow, HWND aControl, LPTSTR aBuf, int aBufSize
 
 typedef UINT LineNumberType;
 typedef WORD FileIndexType; // Use WORD to conserve memory due to its use in the Line class (adjacency to other members and due to 4-byte struct alignment).
-#define ABSOLUTE_MAX_SOURCE_FILES 0xFFFF // Keep this in sync with the capacity of the type above.  Actually it could hold 0xFFFF+1, but avoid the final item for maintainability (otherwise max-index won't be able to fit inside a variable of that type).
+#define ABSOLUTE_MAX_SOURCE_FILES 0xFFFF // Keep this in sync with the capacity of the type above.  This is the count and also an index reserved for other purposes, since index 0 is the first file.
+#define INVALID_FILE_INDEX ABSOLUTE_MAX_SOURCE_FILES
 
 #define LOADING_FAILED UINT_MAX
 
@@ -2180,8 +2181,10 @@ private:
 
 	ScriptModule mBuiltinModule { _T("AHK"), false };
 	ScriptModule mDefaultModule { _T("__Main"), true };
-	ScriptModule *mCurrentModule = &mBuiltinModule;
-	ScriptModule *mLastModule = &mDefaultModule;
+	ScriptModule *mCurrentModule = &mBuiltinModule; // Current module being executed or parsed (may be a #Module).
+	ScriptModule *mLoadingModule = &mDefaultModule; // Current module being loaded from file.
+	ScriptModule *mFirstModule = &mDefaultModule, *mLastModule = &mDefaultModule;
+	ScriptImport *mFirstParsedImport = nullptr, *mLastParsedImport = nullptr;
 	
 	WinGroup *mFirstGroup, *mLastGroup;  // The first and last variables in the linked list.
 	Line *mLineParent = nullptr; // While loading the script, the parent line or block-begin for the next line to be added.
@@ -2364,10 +2367,12 @@ public:
 	ResultType SetTrayIcon(LPCTSTR aIconFile, int aIconNumber, ToggleValueType aFreezeIcon);
 	void SetTrayTip(LPTSTR aText);
 	ResultType AutoExecSection();
-	ResultType ExecuteModule(ScriptModule *aModule);
 	void ReplPrepare(); // Reserve JSON result stdout before the host script can open it.
 	void ReplStart(); // Print banner (interactive), force stderr errors, spawn the stdin reader thread.
 	void ReplDrainInput(); // Main-thread handler for AHK_REPL_INPUT; drains the reader thread's mailbox.
+	void ExecuteSubmodules(ScriptModule &aModule);
+	void ExecuteImportedModules(ScriptImport &aImport);
+	ResultType ExecuteModule(ScriptModule *aModule, bool aNewThread = true);
 	bool IsPersistent();
 	void ExitIfNotPersistent(ExitReasons aExitReason);
 	ResultType Edit(LPCTSTR aFileName = nullptr);
@@ -2456,17 +2461,25 @@ public:
 	bool LoadTimeBackCompatMode() { return mBackCompatMode; }
 	
 	ScriptModule *CurrentModule() { return g->CurrentFunc ? g->CurrentFunc->mModule : mCurrentModule; }
-	ScriptModule *LastModule() { return mLastModule; } // Head of the module chain (walk mPrev); used by coverage.
+	ScriptModule *FirstModule() { return mFirstModule; } // Head of the module chain (walk mNext); used by coverage.
 	FuncList &Funcs() { return mFuncs; } // Every UserFunc; each body is its own line list after preparsing. Used by coverage.
-	ScriptModule *FindDirectiveModule(LPCTSTR aName, ScriptModule *aList);
-	ResultType ParseModuleDirective(LPCTSTR aName);
+
+	// v2.1: Hotkey defaults specifically use __Main at runtime so that the Hotkey function
+	// has exactly one set of defaults and behaves the same regardless of which module it is
+	// called from.  Otherwise, a library function which wraps the Hotkey function would use
+	// its own defaults, inconsistent with its caller.
+	HotkeyDirectives &HotkeyDefaults() { return mIsReadyToExecute ? mDefaultModule.mHK : CurrentModule()->mHK; }
+
+	ScriptModule *FindDirectiveModule(LPCTSTR aName, ScriptModule *aFileModule);
+	ResultType ParseModuleDirective(LPTSTR aName);
 	ResultType ParseImportDirective(LPTSTR aBuf);
+	bool ParseModuleOption(LPTSTR &aBuf, ExecutionPhase &aPhase);
 	ResultType CloseCurrentModule();
 	void ReopenModule(ScriptModule *aMod);
 	ScriptModule *CreateModule(LPCTSTR aName, bool aIsFileModule);
-	ResultType ResolveImports(ScriptModule *aTerminator = nullptr);
+	ResultType ResolveImports();
+	ResultType ResolveImports(ScriptImport &aImport);
 	void ResolveIndirectImports();
-	ResultType ResolveImports(ScriptImport &aImport, ScriptModule *aDirectiveList);
 	Var *FindImportedVar(LPCTSTR aVarName);
 
 	ResultType DerefInclude(LPTSTR &aOutput, LPCTSTR aBuf);

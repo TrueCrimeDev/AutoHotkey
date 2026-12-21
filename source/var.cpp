@@ -1445,9 +1445,8 @@ ResultType Var::SelfInitialize()
 		}
 
 		var.mAttrib &= ~VAR_ATTRIB_UNINITIALIZED; // Only make one attempt; prevents recursion.
-		result = g_script.ExecuteModule(mod);
-		if (result != OK && result != EARLY_RETURN)
-			return result;
+		
+		g_script.ExecuteModule(mod);
 
 		g_script.mCurrLine = caller_line; // Restore this for any subsequent error reports.
 
@@ -1472,12 +1471,14 @@ ResultType Var::SelfInitialize()
 
 
 
-void Var::SetImport(IObject *aModule, Var *aImported)
+void Var::SetImport(IObject *aModule, Var *aImported, bool aSelfInit)
 {
 	mObject = aModule;
 	mAliasFor = aImported;
 	mType = aImported ? VAR_ALIAS : VAR_CONSTANT;
-	mAttrib |= VAR_ATTRIB_UNINITIALIZED | VAR_ATTRIB_HAS_ASSIGNMENT;
+	mAttrib = VAR_ATTRIB_HAS_ASSIGNMENT; // Reset.
+	if (aSelfInit)
+		mAttrib |= VAR_ATTRIB_UNINITIALIZED;
 	if (!aImported)
 	{
 		mAttrib |= VAR_ATTRIB_IS_OBJECT;

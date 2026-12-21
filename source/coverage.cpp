@@ -67,7 +67,7 @@ namespace
 				if (line->mLineNumber && !IsStructuralLine(line) && line->mFileIndex < s_lines.size())
 					s_lines[line->mFileIndex][line->mLineNumber] = 0;
 		};
-		for (auto mod = g_script.LastModule(); mod; mod = mod->mPrev)
+		for (auto mod = g_script.FirstModule(); mod; mod = mod->mNext)
 			found(mod->mFirstLine);
 		// Preparsing unlinks each function body from its module's line list.
 		for (int i = 0; i < g_script.Funcs().mCount; ++i)
