@@ -51,18 +51,18 @@ void ScriptModule::__Ref(ResultToken &aResultToken, int aID, int aFlags, ExprTok
 }
 
 
-ScriptModule *Script::FindDirectiveModule(LPCTSTR aName, ScriptModule *aList)
+ScriptModule *Script::FindDirectiveModule(LPCTSTR aName, ScriptModule *aFileModule)
 {
-	ScriptModule *mod;
-	for (mod = aList; mod && !mod->IsFileModule(); mod = mod->mPrev)
-		if (!_tcsicmp(aName, mod->mName))
-			return mod;
+	if (aFileModule)
+		for (auto mod = aFileModule->mNext; mod && !mod->IsFileModule(); mod = mod->mNext)
+			if (!_tcsicmp(aName, mod->mName))
+				return mod;
 	if (!_tcsicmp(aName, _T("AHK")))
 		return &mBuiltinModule;
 	if (*aName == '_')
 	{
 		if (!_tcsicmp(aName, _T("__Init")))
-			return mod;
+			return aFileModule;
 		if (!_tcsicmp(aName, _T("__Main")))
 			return &mDefaultModule;
 	}
@@ -70,9 +70,30 @@ ScriptModule *Script::FindDirectiveModule(LPCTSTR aName, ScriptModule *aList)
 }
 
 
-ResultType Script::ParseModuleDirective(LPCTSTR aName)
+ResultType Script::ParseModuleDirective(LPTSTR aName)
 {
-	auto mod = FindDirectiveModule(aName, mLastModule);
+	auto outer = mLoadingModule;
+	ScriptModule *mod = nullptr;
+
+	ExecutionPhase execution = ExecutionPhase::Unspecified;
+
+	auto name_end = find_identifier_end(aName);
+	if (IS_SPACE_OR_TAB(*name_end) || *aName == '*')
+	{
+		auto suffix = omit_leading_whitespace(name_end);
+		if (ParseModuleOption(suffix, execution) && !*suffix)
+		{
+			if (aName == name_end)
+				mod = mLoadingModule;
+			else
+				*name_end = '\0'; // Terminate name within caller's buffer.
+		}
+	}
+
+	if (!mod)
+	{
+		mod = FindDirectiveModule(aName, outer);
+	}
 	if (!mod)
 	{
 		if (!Var::ValidateName(aName, DISPLAY_MODULE_ERROR))
@@ -81,8 +102,6 @@ ResultType Script::ParseModuleDirective(LPCTSTR aName)
 		mod = CreateModule(SimpleHeap::Alloc(aName), false);
 		mod->mDirectiveFileIndex = mCurrFileIndex;
 		mod->mDirectiveLineNumber = mCombinedLineNumber;
-		auto outer = mLastModule;
-		while (!outer->IsFileModule()) outer = outer->mPrev;
 		mod->mFileIndex = outer->mFileIndex;
 		mod->mBackCompatMode = outer->mBackCompatMode; // Mode for startup code.  Set default based on __Init module.
 		mBackCompatMode = mod->mBackCompatMode; // Mode for function definitions to inherit.
@@ -95,6 +114,12 @@ ResultType Script::ParseModuleDirective(LPCTSTR aName)
 	else if (mCombinedLineNumber == mod->mDirectiveLineNumber && mCurrFileIndex == mod->mDirectiveFileIndex)
 	{
 		return ScriptError(_T("#Module in duplicate #Include."));
+	}
+	if (execution != ExecutionPhase::Unspecified)
+	{
+		if (mod->IsFileModule() || mod->mIsBuiltinModule) // Valid only for sub-modules.
+			return ScriptError(ERR_PARAM1_INVALID, aName);
+		mod->mExecution = execution;
 	}
 	if (mod != mCurrentModule)
 	{
@@ -122,6 +147,7 @@ ResultType Script::ParseImportDirective(LPTSTR aBuf)
 	LPTSTR var_name = nullptr, var_name_end = nullptr;
 	LPTSTR names = nullptr, names_end = nullptr;
 	bool import_file = false, import_wildcard = false;
+	ExecutionPhase execution = ExecutionPhase::Unspecified;
 
 	if (import_file = (*cp == '"' || *cp == '\''))
 	{
@@ -151,6 +177,11 @@ ResultType Script::ParseImportDirective(LPTSTR aBuf)
 				return FAIL;
 			cp = omit_leading_whitespace(var_name_end);
 		}
+
+		// Parse optional execution option.
+		if (ParseModuleOption(cp, execution))
+			cp = omit_leading_whitespace(cp);
+
 		if (*cp == '{')
 		{
 			names = cp + 1;
@@ -185,17 +216,42 @@ ResultType Script::ParseImportDirective(LPTSTR aBuf)
 	imp->line_number = mCombinedLineNumber;
 	imp->file_index = mCurrFileIndex;
 	imp->scope = g->CurrentFunc;
+	imp->into_module = mCurrentModule;
+	imp->file_module = mLoadingModule;
+	if (execution != ExecutionPhase::Unspecified)
+		imp->execution = execution;
 	// Reverse list of imports in current scope.
 	auto &last = imp->scope ? imp->scope->mImports : mCurrentModule->mLastGlobalImport;
 	imp->prev = last;
 	last = imp;
 	// Forward list of all imports.
-	if (!mCurrentModule->mFirstImport)
-		mCurrentModule->mFirstImport = imp;
+	if (mLastParsedImport)
+		mLastParsedImport->next = imp;
 	else
-		mCurrentModule->mLastParsedImport->next = imp;
-	mCurrentModule->mLastParsedImport = imp;
+		mFirstParsedImport = imp;
+	mLastParsedImport = imp;
 	return OK;
+}
+
+
+bool Script::ParseModuleOption(LPTSTR &aBuf, ExecutionPhase &aPhase)
+{
+	auto cp = aBuf + (*aBuf == '*');
+	if (!_tcsnicmp(cp, _T("NoRun"), 5))
+	{
+		cp += 5;
+		aPhase = ExecutionPhase::None;
+	}
+	else if (!_tcsnicmp(cp, _T("Lazy"), 4))
+	{
+		cp += 4;
+		aPhase = ExecutionPhase::Lazy;
+	}
+	else
+		return false;
+	// If a match is found, caller will validate the next character.
+	aBuf = cp;
+	return true;
 }
 
 
@@ -205,7 +261,7 @@ Var *Script::FindImportedVar(LPCTSTR aVarName)
 }
 
 
-Var *ScriptModule::FindImportedVar(LPCTSTR aVarName)
+Var *ScriptModule::FindImportedVar(LPCTSTR aVarName, bool aForceAlias)
 {
 	if (*aVarName == '_')
 		return nullptr;
@@ -233,7 +289,8 @@ Var *ScriptModule::FindImportedVar(LPCTSTR aVarName)
 			}
 			if (var && var->IsExported())
 			{
-				if (imp->mod->mExecuted)
+				if (!aForceAlias && (imp->execution == ExecutionPhase::None // #Import *NoRun.
+					|| imp->mod->mExecution == ExecutionPhase::Started)) // Module has started executing.
 					return var;
 				// AddNewImportVar must be used to support executing the module on first reference.
 				return AddNewImportVar(var->mName, var, *imp);
@@ -299,31 +356,10 @@ Var *ScriptModule::AddNewImportVar(LPTSTR aVarName, Var *aAliasFor, ScriptImport
 		MemoryError();
 		return nullptr;
 	}
-	var->SetImport(aImp.mod, aAliasFor);
+	var->SetImport(aImp.mod, aAliasFor, !(aImp.execution == ExecutionPhase::None || aImp.mod->mExecution == ExecutionPhase::Started));
 	if (!aImp.is_export)
 		var->Scope() |= VAR_IMPORTED;
 	return var;
-}
-
-
-ResultType Script::ResolveImports(ScriptModule *aTerminator)
-{
-	ScriptModule *directive_list = mLastModule;
-	for (auto mod = mCurrentModule = mLastModule; mod != aTerminator; mod = mCurrentModule = mCurrentModule->mPrev)
-	{
-		if (!directive_list && !mod->IsFileModule())
-			directive_list = mod;
-
-		for (auto imp = mod->mFirstImport; imp; imp = imp->next)
-		{
-			if (!imp->mod && !ResolveImports(*imp, directive_list))
-				return FAIL;
-		}
-
-		if (mod->IsFileModule())
-			directive_list = nullptr;
-	}
-	return OK;
 }
 
 
@@ -339,19 +375,32 @@ void Script::ResolveIndirectImports()
 		if (!var->IsDeclared() && !var->IsAssignedSomewhere())
 		{
 			ASSERT(!var->IsAlias() && !var->IsDirectConstant());
-			auto alias = mCurrentModule->FindImportedVar(var->mName);
+			auto alias = mCurrentModule->FindImportedVar(var->mName, true);
 			ASSERT(!alias || alias == var); // If null, a VarUnset warning will be issued later.
 		}
 	}
 }
 
 
-ResultType Script::ResolveImports(ScriptImport &imp, ScriptModule *aDirectiveList)
+ResultType Script::ResolveImports()
+{
+	for (auto imp = mFirstParsedImport; imp; imp = imp->next)
+	{
+		mCurrentModule = imp->into_module;
+		mLoadingModule = imp->file_module;
+		if (!ResolveImports(*imp))
+			return FAIL;
+	}
+	return OK;
+}
+
+
+ResultType Script::ResolveImports(ScriptImport &imp)
 {
 	if (!imp.mod_name)
 	{
 		// #Import mod_path
-		imp.mod = FindDirectiveModule(imp.mod_path, aDirectiveList);
+		imp.mod = FindDirectiveModule(imp.mod_path, imp.file_module);
 	}
 	if (!imp.mod)
 	{
@@ -370,14 +419,11 @@ ResultType Script::ResolveImports(ScriptImport &imp, ScriptModule *aDirectiveLis
 			mCombinedLineNumber = imp.line_number;
 			return ScriptError(_T("Module not found"), imp.mod_path);
 		}
-		ScriptModule *new_last = nullptr;
 		// Search by file index, which corresponds to the file's full path.
-		for (auto m = mLastModule; m; m = m->mPrev)
+		for (auto m = mFirstModule; m; m = m->mNext)
 		{
 			if (m->mFileIndex != file_index)
 				continue;
-			if (!new_last)
-				new_last = m;
 			if (m->IsFileModule())
 			{
 				imp.mod = m;
@@ -387,23 +433,20 @@ ResultType Script::ResolveImports(ScriptImport &imp, ScriptModule *aDirectiveLis
 		if (!imp.mod)
 		{
 			auto path = Line::sSourceFile[file_index];
-			auto cur_mod = mCurrentModule;
-			imp.mod = mCurrentModule = CreateModule(imp.mod_name, true);
+			imp.mod = mLoadingModule = mCurrentModule = CreateModule(imp.mod_name, true);
 			imp.mod->mFileIndex = file_index;
 			imp.mod->mIsFileModule = true;
 			if (!LoadIncludedFile(path, false, false))
 				return FAIL;
-			new_last = mLastModule;
 			if (!CloseCurrentModule())
 				return FAIL;
-			if (!ResolveImports(imp.mod->mPrev)) // Resolve imports in all modules that were just included.
-				return FAIL;
-			mCurrentModule = cur_mod;
+			mCurrentModule = imp.into_module; // Reset for maintainability (mightn't be used after this point).
+			mLoadingModule = imp.file_module; //
 		}
 		if (imp.mod && imp.mod_name && *imp.mod_name) // #Import "file:submodule"
 		{
 			// Now that "file" has been resolved and loaded, resolve "submodule".
-			imp.mod = FindDirectiveModule(imp.mod_name, new_last);
+			imp.mod = FindDirectiveModule(imp.mod_name, imp.mod);
 			if (!imp.mod)
 			{
 				mCurrLine = nullptr;
@@ -421,7 +464,7 @@ ResultType Script::ResolveImports(ScriptImport &imp, ScriptModule *aDirectiveLis
 
 	if (imp.var_name)
 	{
-		auto var = mCurrentModule->AddNewImportVar(imp.var_name, nullptr, imp);
+		auto var = imp.into_module->AddNewImportVar(imp.var_name, nullptr, imp);
 		if (!var)
 			return FAIL;
 	}
@@ -433,11 +476,11 @@ ResultType Script::ResolveImports(ScriptImport &imp, ScriptModule *aDirectiveLis
 			TCHAR c;
 			if (*cp == '*')
 			{
-				if (imp.mod != mCurrentModule)
+				if (imp.mod != imp.into_module)
 				{
 					imp.wildcard = true;
 					if (imp.is_export)
-						mCurrentModule->mHasWildcardExports = true;
+						imp.into_module->mHasWildcardExports = true;
 					cp = omit_leading_whitespace(cp + 1);
 				}
 				c = *cp;
@@ -459,7 +502,7 @@ ResultType Script::ResolveImports(ScriptImport &imp, ScriptModule *aDirectiveLis
 				auto exported = imp.mod->FindImportableVar(mod_name, true);
 				if (!exported)
 					return MemoryError();
-				auto imported = mCurrentModule->AddNewImportVar(var_name, exported, imp);
+				auto imported = imp.into_module->AddNewImportVar(var_name, exported, imp);
 				if (!imported)
 					return FAIL;
 			}
@@ -498,13 +541,15 @@ void Script::ReopenModule(ScriptModule *aMod)
 	mLastLine = aMod->mLastLine; // Null unless we reopened an existing module.
 	if (mLastLine)
 		mPendingRelatedLine = mLastLine->mParentLine;
+	g->HotCriterion = mCurrentModule->mHK.HotIf;
+	*mClassStructPack = mCurrentModule->mStructPack;
 }
 
 
 ScriptModule *Script::CreateModule(LPCTSTR aName, bool aIsFileModule)
 {
 	auto mod = new ScriptModule(aName, aIsFileModule);
-	mod->mPrev = mLastModule;
+	mLastModule->mNext = mod;
 	mLastModule = mod;
 	return mod;
 }
@@ -548,7 +593,7 @@ IObject *ScriptModule::FindGlobalObject(LPCTSTR aName)
 
 LPCTSTR Script::GetSearchPath(SearchPathForType aFor)
 {
-	if (mSearchPath && mSearchPathFor == aFor && mSearchPathFileIndex == mCurrentModule->mFileIndex)
+	if (mSearchPath && mSearchPathFor == aFor && mSearchPathFileIndex == mLoadingModule->mFileIndex)
 		return mSearchPath;
 	
 	// The size of this buffer sets the total limit for the entire list of directories, resolved to full paths.
@@ -557,7 +602,7 @@ LPCTSTR Script::GetSearchPath(SearchPathForType aFor)
 	if (!mSearchPath)
 		mSearchPath = tmalloc(BufferSize);
 	mSearchPathFor = aFor;
-	mSearchPathFileIndex = mCurrentModule->mFileIndex;
+	mSearchPathFileIndex = mLoadingModule->mFileIndex;
 	
 	TCHAR *buf = mSearchPath, path_spec[MAX_WIDE_PATH];
 	LPTSTR d, cp, last_dir = nullptr;
@@ -582,7 +627,7 @@ LPCTSTR Script::GetSearchPath(SearchPathForType aFor)
 
 	// Make paths relative to the current module's directory.
 	LPCTSTR module_dir = mFileDir;
-	auto module_file = Line::sSourceFile[mCurrentModule->mFileIndex];
+	auto module_file = Line::sSourceFile[mSearchPathFileIndex];
 	d = _tcsrchr(module_file, '\\');
 	if (d && d - module_file < BufferSize)
 	{
@@ -643,9 +688,9 @@ ResultType Script::FindIncludeFileIndex(LPCTSTR aName, LPCWSTR aSearchPath, File
 {
 	if (!*aName)
 	{
-		if (!aModule || mCurrentModule->mIsBuiltinModule)
+		if (!aModule)
 			return CONDITION_FALSE;
-		aFileIndex = mCurrentModule->mFileIndex;
+		aFileIndex = mLoadingModule->mFileIndex;
 		return OK;
 	}
 

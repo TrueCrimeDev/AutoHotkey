@@ -1,0 +1,68 @@
+name: Verify and package AutoHotkey
+description: Run the native gates and upload the exact GUI and Console builds.
+inputs:
+  directory:
+    description: CMake runtime output directory
+    required: true
+  name:
+    description: GUI executable stem (AutoHotkey64 or AutoHotkey32)
+    required: true
+  suffix:
+    description: Compiler suffix for release assets
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.11'
+
+    - name: Copy the x64 grammar beside the tested engine
+      if: inputs.name == 'AutoHotkey64'
+      shell: pwsh
+      run: Copy-Item bin/tree-sitter-ahk.dll '${{ inputs.directory }}/'
+
+    - name: Syntax-check scripts
+      shell: pwsh
+      run: python tools/check_all.py '${{ inputs.directory }}/${{ inputs.name }}Console.exe'
+
+    - name: Native regression gate
+      shell: pwsh
+      run: python tests/run_console_gate.py '${{ inputs.directory }}/${{ inputs.name }}Console.exe'
+
+    - name: Native and script MCP conformance
+      if: inputs.name == 'AutoHotkey64'
+      shell: pwsh
+      run: python debugger-tool/mcp-ahk/tests/conformance_native.py '${{ inputs.directory }}/${{ inputs.name }}Console.exe'
+
+    - name: Record release filenames, capabilities and checksums
+      shell: pwsh
+      env:
+        ENGINE_DIR: ${{ inputs.directory }}
+        ENGINE_NAME: ${{ inputs.name }}
+        ENGINE_SUFFIX: ${{ inputs.suffix }}
+      run: |
+        $base = "$env:ENGINE_DIR/$env:ENGINE_NAME"
+        $gui = "$base$env:ENGINE_SUFFIX.exe"
+        $console = "${base}Console$env:ENGINE_SUFFIX.exe"
+        if ($env:ENGINE_SUFFIX) {
+          Copy-Item -LiteralPath "$base.exe" -Destination $gui
+          Copy-Item -LiteralPath "${base}Console.exe" -Destination $console
+        }
+        $manifest = [IO.Path]::ChangeExtension($console, 'capabilities.json')
+        python tools/describe_console.py $console $manifest
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        $info = Get-Content -Raw -LiteralPath $manifest | ConvertFrom-Json
+        Write-Host $info.version
+        "$($info.sha256)  $($info.engine)" | Set-Content -LiteralPath "$console.sha256" -Encoding ascii
+        $hash = (Get-FileHash -LiteralPath $gui -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$hash  $([IO.Path]::GetFileName($gui))" | Set-Content -LiteralPath "$gui.sha256" -Encoding ascii
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.name }}${{ inputs.suffix }}
+        path: |
+          ${{ inputs.directory }}/*${{ inputs.suffix }}.exe
+          ${{ inputs.directory }}/*${{ inputs.suffix }}.exe.sha256
+          ${{ inputs.directory }}/*${{ inputs.suffix }}.capabilities.json
+        if-no-files-found: error

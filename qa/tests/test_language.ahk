@@ -24,4 +24,10 @@ unsetFn := unset
 (unsetFn?)()
 Assert.eq(hits.Length, 1, "(unsetFn?)() is a no-op when the var is unset")
 
+; ---- Recursion depth: the engine's own C stack bounds it -------------------------
+; CMake builds reserved 1 MB until 2026-12-21, and script calls failed at about
+; 340 deep. They reserve 4 MB now, as the Visual Studio project always has.
+Depth(n) => n ? 1 + Depth(n - 1) : 0
+Assert.eq(Depth(800), 800, "a function can call itself 800 deep")
+
 Assert.Summary()

@@ -451,7 +451,7 @@
       </ClCompile>
     </ItemGroup>
   </Target>
-  <Target Name="SetAhkVersion" Condition="Exists('@(AhkVersionInput)')" BeforeTargets="PrepareForBuild">
+  <Target Name="SetAhkVersion" Condition="Exists('@(AhkVersionInput)') and '$(UseConsoleVersion)'!='true'" BeforeTargets="PrepareForBuild">
     <Exec Condition="'$(RawAhkVersion)'==''" Command="git describe --dirty --match v*" ConsoleToMSBuild="true" IgnoreExitCode="true" EchoOff="true">
       <Output PropertyName="GitDescription" TaskParameter="ConsoleOutput" />
     </Exec>

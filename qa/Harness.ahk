@@ -11,6 +11,20 @@ QaTimeoutMs() {
     return Integer(value)
 }
 
+QaJobs() {
+    value := EnvGet("AHK_QA_JOBS")
+    if value != "" {
+        if !IsInteger(value) || value < 1 || value > 64
+            throw ValueError("AHK_QA_JOBS must be an integer from 1 to 64")
+        return Integer(value)
+    }
+    procs := EnvGet("NUMBER_OF_PROCESSORS")
+    n := IsInteger(procs) ? Integer(procs) : 4
+    return Max(1, Min(n, 12))
+}
+
+QaTick64() => DllCall("GetTickCount64", "int64")
+
 ; The engine sets the working directory to the script's directory before the
 ; auto-execute section runs, so a relative path from the environment would land
 ; under qa/. Resolve it against the directory the engine was started from, as
@@ -36,12 +50,11 @@ CoverageFlag(script, seq) {
     return ' /Coverage="' dir '\' base '_' ProcessExist() '_' seq '.lcov"'
 }
 
-RunQaChild(script, args := "", timeoutMs := QaTimeoutMs()) {
+StartQaChild(script, args := "", timeoutMs := QaTimeoutMs()) {
     static seq := 0
     seq += 1
-    tmp := A_Temp "\qa_" ProcessExist() "_" A_TickCount "_" seq ".out"
+    tmp := A_Temp "\qa_" ProcessExist() "_" QaTick64() "_" seq ".out"
     job := 0, output := 0, input := 0, process := 0, thread := 0
-    timedOut := false, code := 0, out := ""
     try {
         job := DllCall("CreateJobObjectW", "ptr", 0, "ptr", 0, "ptr")
         if !job
@@ -80,21 +93,23 @@ RunQaChild(script, args := "", timeoutMs := QaTimeoutMs()) {
         process := NumGet(info, 0, "ptr"), thread := NumGet(info, A_PtrSize, "ptr")
         if !DllCall("AssignProcessToJobObject", "ptr", job, "ptr", process)
             throw OSError()
+        started := QaTick64()
         if DllCall("ResumeThread", "ptr", thread, "uint") = 0xFFFFFFFF
             throw OSError()
-        wait := DllCall("WaitForSingleObject", "ptr", process, "uint", timeoutMs, "uint")
-        if wait = 258 {
-            timedOut := true
-            if !DllCall("TerminateJobObject", "ptr", job, "uint", 124)
-                throw OSError()
-            if DllCall("WaitForSingleObject", "ptr", process, "uint", 5000, "uint") != 0
-                throw Error("Timed-out child did not terminate")
-        } else if wait != 0
-            throw OSError()
-        if !DllCall("GetExitCodeProcess", "ptr", process, "uint*", &code)
-            throw OSError()
-    } finally {
-        ; Also handle setup failures before the child was assigned to the job.
+        ; Parent copies of thread/stdio handles are no longer needed once the child inherited them.
+        for handle in [thread, input, output]
+            if handle && handle != -1
+                DllCall("CloseHandle", "ptr", handle)
+        return {
+            script: script,
+            tmp: tmp,
+            job: job,
+            process: process,
+            started: started,
+            deadline: started + timeoutMs,
+            timeoutMs: timeoutMs
+        }
+    } catch as err {
         if process && DllCall("WaitForSingleObject", "ptr", process, "uint", 0, "uint") = 258 {
             DllCall("TerminateProcess", "ptr", process, "uint", 124)
             DllCall("WaitForSingleObject", "ptr", process, "uint", 5000)
@@ -104,12 +119,55 @@ RunQaChild(script, args := "", timeoutMs := QaTimeoutMs()) {
         for handle in [thread, process, input, output]
             if handle && handle != -1
                 DllCall("CloseHandle", "ptr", handle)
-        if FileExist(tmp) {
-            try out := FileRead(tmp, "UTF-8")
+        if FileExist(tmp)
             try FileDelete(tmp)
+        throw err
+    }
+}
+
+FinishQaChild(ctx, timedOut := false) {
+    code := 0, out := ""
+    try {
+        if timedOut {
+            if !DllCall("TerminateJobObject", "ptr", ctx.job, "uint", 124)
+                throw OSError()
+            if DllCall("WaitForSingleObject", "ptr", ctx.process, "uint", 5000, "uint") != 0
+                throw Error("Timed-out child did not terminate")
+        }
+        if !DllCall("GetExitCodeProcess", "ptr", ctx.process, "uint*", &code)
+            throw OSError()
+    } finally {
+        ms := QaTick64() - ctx.started
+        if ctx.process && DllCall("WaitForSingleObject", "ptr", ctx.process, "uint", 0, "uint") = 258 {
+            DllCall("TerminateProcess", "ptr", ctx.process, "uint", 124)
+            DllCall("WaitForSingleObject", "ptr", ctx.process, "uint", 5000)
+        }
+        if ctx.job {
+            DllCall("CloseHandle", "ptr", ctx.job)
+            ctx.job := 0
+        }
+        if ctx.process {
+            DllCall("CloseHandle", "ptr", ctx.process)
+            ctx.process := 0
+        }
+        if FileExist(ctx.tmp) {
+            try out := FileRead(ctx.tmp, "UTF-8")
+            try FileDelete(ctx.tmp)
         }
     }
-    return {code: code, out: out, timedOut: timedOut, timeoutMs: timeoutMs}
+    return {code: code, out: out, timedOut: timedOut, timeoutMs: ctx.timeoutMs, ms: ms}
+}
+
+RunQaChild(script, args := "", timeoutMs := QaTimeoutMs()) {
+    ctx := StartQaChild(script, args, timeoutMs)
+    wait := DllCall("WaitForSingleObject", "ptr", ctx.process, "uint", timeoutMs, "uint")
+    if wait = 258
+        return FinishQaChild(ctx, true)
+    if wait != 0 {
+        try FinishQaChild(ctx, true)
+        throw OSError()
+    }
+    return FinishQaChild(ctx, false)
 }
 
 ; Tests can still inspect the exact merged output and process exit status.

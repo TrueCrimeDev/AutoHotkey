@@ -35,7 +35,9 @@ CStringA g_DebuggerHost;
 CStringA g_DebuggerPort;
 bool g_DebugStdio = false;
 
-LPCTSTR g_AutoExecuteThreadDesc = _T("Auto-execute"); // This is used to reduce code size (allow comparing address vs. string).
+// Stack walkers identify this thread by address. A named array keeps that
+// identity even when GCC propagates string literals across LTO partitions.
+const TCHAR g_AutoExecuteThreadDesc[] = _T("Auto-execute");
 
 // The first breakpoint uses sMaxId + 1. Don't change this without also changing breakpoint_remove.
 int Breakpoint::sMaxId = 0;
@@ -109,7 +111,7 @@ inline bool BreakpointLineIsSlippery(Line *aLine)
 Line *Debugger::FindFirstLineForBreakpoint(int file_index, UINT line_no)
 {
 	Line *best_line = nullptr;
-	for (auto mod = g_script.mLastModule; mod; mod = mod->mPrev)
+	for (auto mod = g_script.mFirstModule; mod; mod = mod->mNext)
 		if (mod->mFileIndex == file_index || mod->HasFileIndex(file_index))
 		{
 			if (auto line = FindFirstLineForBreakpoint(file_index, line_no, mod->mFirstLine))
@@ -2460,7 +2462,7 @@ DEBUGGER_COMMAND(Debugger::redirect_stderr)
 // DBGP STREAMS
 //
 
-int Debugger::WriteStreamPacket(LPCTSTR aText, LPCSTR aType)
+int Debugger::WriteStreamPacket(LPCTSTR aText, LPCSTR aType, int aLength)
 {
 	ASSERT(!mResponseBuf.mFailed);
 	// Although it is contrary to the DBGP spec, allowing stream packets to be sent while the debugger
@@ -2469,7 +2471,7 @@ int Debugger::WriteStreamPacket(LPCTSTR aText, LPCSTR aType)
 	// response already present in the buffer:
 	size_t offset = mResponseBuf.mDataUsed;
 	mResponseBuf.WriteF("<stream type=\"%s\">", aType);
-	CStringUTF8FromTChar packet(aText);
+	CStringUTF8FromTChar packet(aText, aLength);
 	mResponseBuf.WriteEncodeBase64(packet, packet.GetLength() + 1); // Includes the null-terminator.
 	mResponseBuf.Write("</stream>");
 	return SendResponse(offset);
@@ -2482,10 +2484,10 @@ bool Debugger::OutputStdErr(LPCTSTR aText)
 	return mStdErrMode == SR_Redirect;
 }
 
-bool Debugger::OutputStdOut(LPCTSTR aText)
+bool Debugger::OutputStdOut(LPCTSTR aText, int aLength)
 {
 	if (mStdOutMode != SR_Disabled) // i.e. SR_Copy or SR_Redirect
-		WriteStreamPacket(aText, "stdout");
+		WriteStreamPacket(aText, "stdout", aLength);
 	return mStdOutMode == SR_Redirect;
 }
 

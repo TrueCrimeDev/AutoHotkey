@@ -146,7 +146,8 @@ enum ProcessExitCode
 	AHK_EXIT_PARSE_ERROR = 12,
 	AHK_EXIT_VALIDATE_ERROR = 13,
 	AHK_EXIT_TEST_FAILURE = 14,
-	AHK_EXIT_CLI_ERROR = 64
+	AHK_EXIT_CLI_ERROR = 64,
+	AHK_EXIT_TIMEOUT = 124 // As timeout(1) returns.
 };
 
 enum WarnType {WARN_LOCAL_SAME_AS_GLOBAL, WARN_UNREACHABLE, WARN_VAR_UNSET, WARN_ALL, INVALID_WARN_TYPE};
@@ -919,6 +920,35 @@ struct HotkeyCriterion
 	HotkeyCriterion *NextCriterion, *NextExpr;
 
 	ResultType Eval(LPTSTR aHotkeyName); // For HOT_IF_CALLBACK.
+};
+
+struct HotstringOptions
+{
+	int Priority = 0;
+	int KeyDelay = 0;
+	SendModes SendMode = SM_INPUT;
+	bool CaseSensitive = false;
+	bool ConformToCase = true;
+	bool DoBackspace = true;
+	bool OmitEndChar = false;
+	bool EndCharRequired = true;
+	bool DetectWhenInsideWord = false;
+	bool DoReset = false;
+	bool ExecuteAction = false;
+	bool SuspendExempt = false;
+	SendRawType SendRaw = SCM_NOT_RAW;
+};
+
+// Module-specific hotkey-related directive-controlled settings.
+struct HotkeyDirectives
+{
+	bool UseHook = false;
+	bool SuspendExempt = false; // #SuspendExempt, applies to hotkeys and hotstrings.
+	bool MaxThreadsBuffer = false;  // This feature usually does more harm than good, so it defaults to OFF.
+	UCHAR MaxThreadsPerHotkey = 1;
+	SendLevelType InputLevel = 0;
+	HotstringOptions HS;
+	HotkeyCriterion *HotIf = nullptr; // Not used directly; used to restore g->HotCriterion when a module is reopened.
 };
 
 

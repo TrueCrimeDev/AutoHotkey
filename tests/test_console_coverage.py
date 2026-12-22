@@ -110,6 +110,8 @@ class CoverageTests(unittest.TestCase):
             inc = records["inc.ahk"]
             self.assertEqual(inc["lines"], {2: 1, 4: 1})
             self.assertEqual((inc["LF"], inc["LH"]), (2, 2))
+            # The function body at line 2 is discovered after top-level line 4.
+            self.assertEqual(list(inc["lines"]), [2, 4])
 
     def test_relative_path_resolves_against_launch_directory(self):
         with tempfile.TemporaryDirectory(prefix="ahk-cov-") as td:

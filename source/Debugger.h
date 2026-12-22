@@ -78,7 +78,7 @@ extern CStringA g_DebuggerHost;
 extern CStringA g_DebuggerPort;
 extern bool g_DebugStdio; // True when /Debug=stdio is used.
 
-extern LPCTSTR g_AutoExecuteThreadDesc;
+extern const TCHAR g_AutoExecuteThreadDesc[];
 
 
 enum BreakpointTypeType {BT_Line, BT_Call, BT_Return, BT_Exception, BT_Conditional, BT_Watch};
@@ -214,9 +214,9 @@ public:
 	bool HasPendingCommand();
 
 	// Streams
-	int WriteStreamPacket(LPCTSTR aText, LPCSTR aType);
+	int WriteStreamPacket(LPCTSTR aText, LPCSTR aType, int aLength = -1);
 	bool OutputStdErr(LPCTSTR aText);
-	bool OutputStdOut(LPCTSTR aText);
+	bool OutputStdOut(LPCTSTR aText, int aLength = -1);
 
 	#define DEBUGGER_COMMAND(cmd)	int cmd(char **aArgV, int aArgCount, char *aTransactionId)
 	

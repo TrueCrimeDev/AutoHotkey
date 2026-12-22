@@ -6,34 +6,45 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Keep source identity separate from the language version (#Requires compares it).
 # Release packagers without Git may supply -DAHK_BUILD_REVISION=<revision>.
-if(NOT DEFINED AHK_BUILD_REVISION)
-    set(AHK_BUILD_REVISION "unknown")
+if(DEFINED AHK_BUILD_REVISION)
+    set_property(SOURCE source/ahkversion.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        "AHK_BUILD_REVISION=\"${AHK_BUILD_REVISION}\"")
+else()
     find_package(Git QUIET)
-    if(Git_FOUND)
-        execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short=12 HEAD
-            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE AHK_GIT_REVISION
-            OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE AHK_GIT_RESULT)
-        if(AHK_GIT_RESULT EQUAL 0)
-            set(AHK_BUILD_REVISION "${AHK_GIT_REVISION}")
-            execute_process(COMMAND "${GIT_EXECUTABLE}" diff --quiet HEAD --
-                WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" RESULT_VARIABLE AHK_GIT_DIRTY)
-            if(AHK_GIT_DIRTY EQUAL 1)
-                string(APPEND AHK_BUILD_REVISION "-dirty")
-            endif()
-            foreach(git_file HEAD index)
-                execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --git-path "${git_file}"
-                    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE AHK_GIT_PATH
-                    OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${AHK_GIT_PATH}")
-            endforeach()
-        endif()
-    endif()
+    set(AHK_REVISION_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/ahk_build_revision.h")
+    add_custom_target(ahk_revision
+        COMMAND ${CMAKE_COMMAND} "-DGIT=${GIT_EXECUTABLE}" "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+            "-DOUTPUT=${AHK_REVISION_HEADER}" -P "${CMAKE_SOURCE_DIR}/cmake/BuildRevision.cmake"
+        BYPRODUCTS "${AHK_REVISION_HEADER}"
+        COMMENT "Checking the source revision"
+        VERBATIM
+    )
+    set_property(SOURCE source/ahkversion.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        "AHK_BUILD_REVISION_HEADER=\"${AHK_REVISION_HEADER}\"")
 endif()
-set_property(SOURCE source/ahkversion.cpp APPEND PROPERTY COMPILE_DEFINITIONS
-    "AHK_BUILD_REVISION=\"${AHK_BUILD_REVISION}\"")
+set_property(SOURCE source/ahkversion.cpp PROPERTY SKIP_PRECOMPILE_HEADERS ON)
+
+set(AHK_OPT_CONFIG "$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>")
+set(AHK_C_OR_CXX "$<OR:$<COMPILE_LANGUAGE:C>,$<COMPILE_LANGUAGE:CXX>>")
+set(AHK_OPT_C_OR_CXX "$<AND:${AHK_OPT_CONFIG},${AHK_C_OR_CXX}>")
+set(AHK_STRIP_CONFIG "$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>")
+
+# Whole-program optimization gains a few percent at run time, but every edit then
+# costs several seconds per executable to link. CI turns it on, so the engines it
+# tests are the ones it publishes; local builds leave it off.
+option(AHK_LTO "Optimize across source files (slower links; for published builds)" OFF)
+set(AHK_LTO_CONFIG "$<AND:$<BOOL:${AHK_LTO}>,${AHK_OPT_CONFIG}>")
+set(AHK_LTO_C_OR_CXX "$<AND:${AHK_LTO_CONFIG},${AHK_C_OR_CXX}>")
 
 if(MSVC)
     enable_language(ASM_MASM)
+elseif(MINGW)
+    # With AHK_LTO, GCC can fall back to serial LTO on Windows. Explicit
+    # parallelism requires GNU Make at link time, even with the Ninja generator.
+    set(AHK_MINGW_LTO_JOBS "auto" CACHE STRING "GCC workers per link (auto or a positive integer)")
+    if(NOT AHK_MINGW_LTO_JOBS MATCHES "^(auto|[1-9][0-9]*)$")
+        message(FATAL_ERROR "AHK_MINGW_LTO_JOBS must be auto or a positive integer")
+    endif()
 endif()
 
 # Windows-specific settings
@@ -71,11 +82,9 @@ set(PCRE_SOURCES
 
 add_library(pcre16 STATIC ${PCRE_SOURCES})
 target_include_directories(pcre16 PRIVATE source/lib_pcre/pcre)
+# The bundled config.h defines PCRE_STATIC and enables UTF and UCP for UNICODE.
 target_compile_definitions(pcre16 PRIVATE
     HAVE_CONFIG_H
-    PCRE_STATIC
-    SUPPORT_UCP
-    SUPPORT_UTF
     SUPPORT_JIT
 )
 
@@ -199,21 +208,36 @@ function(configure_ahk_compilation target_name)
         source/lib_pcre/pcre
     )
 
-    target_compile_definitions(${target_name} PRIVATE
-        PCRE_STATIC
-    )
-
     if(MSVC)
         target_compile_options(${target_name} PRIVATE
-            /W3
-            /MP
+            $<$<COMPILE_LANGUAGE:CXX>:/W3>
             $<$<COMPILE_LANGUAGE:CXX>:/Zc:preprocessor>
             $<$<COMPILE_LANGUAGE:CXX>:/Zc:strictStrings->
+            $<${AHK_LTO_C_OR_CXX}:/GL>
+            $<${AHK_OPT_C_OR_CXX}:/Gy>
+            $<${AHK_OPT_C_OR_CXX}:/Gw>
+            $<${AHK_OPT_C_OR_CXX}:/GF>
+            $<${AHK_OPT_C_OR_CXX}:/Oi>
+            $<${AHK_OPT_C_OR_CXX}:/Zc:inline>
+            $<${AHK_OPT_C_OR_CXX}:/Zc:threadSafeInit->
         )
+        # Ninja schedules each source independently. /MP is for batched cl
+        # invocations and is not a valid MASM option.
+        if(CMAKE_GENERATOR MATCHES "Visual Studio")
+            target_compile_options(${target_name} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/MP>)
+        endif()
+        if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+            target_compile_options(${target_name} PRIVATE $<${AHK_OPT_C_OR_CXX}:/Oy>)
+        endif()
         target_compile_definitions(${target_name} PRIVATE _CRT_SECURE_NO_WARNINGS)
         set_property(TARGET ${target_name} PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     elseif(MINGW)
-        target_compile_options(${target_name} PRIVATE -fpermissive)
+        target_compile_options(${target_name} PRIVATE
+            -fpermissive
+            $<${AHK_OPT_C_OR_CXX}:-ffunction-sections>
+            $<${AHK_OPT_C_OR_CXX}:-fdata-sections>
+            $<${AHK_LTO_C_OR_CXX}:-flto=auto>
+        )
     endif()
 endfunction()
 
@@ -221,6 +245,10 @@ endfunction()
 # remaining engine once for GUI, Console, and the optional Harness target.
 add_library(ahk_runtime OBJECT ${AHK_SOURCES})
 configure_ahk_compilation(ahk_runtime)
+target_precompile_headers(ahk_runtime PRIVATE source/stdafx.h)
+if(TARGET ahk_revision)
+    add_dependencies(ahk_runtime ahk_revision)
+endif()
 
 function(configure_ahk_executable target_name output_dir)
     add_dependencies(${target_name} ahk_manifest)
@@ -251,14 +279,27 @@ function(configure_ahk_executable target_name output_dir)
     )
 
     if(MSVC)
-        target_link_options(${target_name} PRIVATE /MANIFEST:NO)
+        target_link_options(${target_name} PRIVATE
+            /MANIFEST:NO
+            /STACK:4194304
+            $<${AHK_LTO_CONFIG}:/LTCG>
+            $<${AHK_OPT_CONFIG}:/OPT:REF>
+            $<${AHK_OPT_CONFIG}:/OPT:ICF>
+            $<${AHK_OPT_CONFIG}:/INCREMENTAL:NO>
+        )
         if(CMAKE_SIZEOF_VOID_P EQUAL 4)
             target_link_options(${target_name} PRIVATE /SAFESEH:NO)
         endif()
     endif()
 
     if(MINGW)
-        target_link_options(${target_name} PRIVATE -static -static-libgcc -static-libstdc++ -municode)
+        target_link_options(${target_name} PRIVATE
+            -static -static-libgcc -static-libstdc++ -municode
+            -Wl,--stack,4194304
+            $<${AHK_LTO_CONFIG}:-flto=${AHK_MINGW_LTO_JOBS}>
+            $<${AHK_OPT_CONFIG}:-Wl,--gc-sections>
+            $<${AHK_STRIP_CONFIG}:-s>
+        )
     endif()
 
     get_filename_component(output_dir "${output_dir}" ABSOLUTE BASE_DIR "${CMAKE_SOURCE_DIR}")
@@ -300,10 +341,22 @@ endif()
 
 if(MSVC)
     set_property(TARGET pcre16 PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    target_compile_options(pcre16 PRIVATE
+        $<${AHK_LTO_C_OR_CXX}:/GL>
+        $<${AHK_OPT_C_OR_CXX}:/Gy>
+        $<${AHK_OPT_C_OR_CXX}:/Gw>
+        $<${AHK_OPT_C_OR_CXX}:/GF>
+        $<${AHK_OPT_C_OR_CXX}:/Oi>
+    )
+    set_property(TARGET pcre16 APPEND PROPERTY STATIC_LIBRARY_OPTIONS "$<${AHK_LTO_CONFIG}:/LTCG>")
 endif()
 
 if(MINGW)
-    target_compile_options(pcre16 PRIVATE -fpermissive)
+    target_compile_options(pcre16 PRIVATE
+        -fpermissive
+        $<${AHK_OPT_C_OR_CXX}:-ffunction-sections>
+        $<${AHK_OPT_C_OR_CXX}:-fdata-sections>
+    )
 endif()
 
 message(STATUS "Building AutoHotkey with _ScriptGetLines support")

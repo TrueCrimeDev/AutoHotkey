@@ -354,6 +354,8 @@ Script::Script()
 	mNIC.hWnd = NULL;  // Set this as an indicator that it tray icon is not installed.
 
 	mBuiltinModule.mIsBuiltinModule = true;
+	mDefaultModule.mExecution = ExecutionPhase::None; // Disable execution on reference; it will be executed explicitly.
+	mBuiltinModule.mExecution = ExecutionPhase::None;
 	
 	// This is done here rather than in Init() because by then CreateRootPrototypes()
 	// definitely would have already caused functions to be added to the list.
@@ -1048,7 +1050,7 @@ ResultType Script::AutoExecSection()
 
 	// Ensure the Hotkey and Hotstring functions are unaffected by the last #SuspendExempt.
 	// v2.1: This must be done after ResolveImports() has loaded all modules.
-	g_SuspendExempt = false;
+	mDefaultModule.mHK.SuspendExempt = false;
 	
 	++g_nThreads;
 	mAutoExecSectionIsRunning = true;
@@ -1082,16 +1084,12 @@ ResultType Script::AutoExecSection()
 
 	ResultType result = OK;
 
-	// Execute all modules, in reverse order of creation.
-	for (auto mod = mLastModule; mod; mod = mod->mPrev)
-	{
-		result = ExecuteModule(mod);
-		if (result != OK && result != EARLY_RETURN)
-			break;
-	}
+	// Execute any "#Module AHK" fragments and their imported modules.
+	result = ExecuteModule(&mBuiltinModule, false);
 
-	// Reset current module in case ListVars is used without g->CurrentFunc set.
-	mCurrentModule = &mDefaultModule;
+	// Execute __Main (unless it's empty or the thread already exited).
+	if (result && result != EARLY_EXIT)
+		result = ExecuteModule(&mDefaultModule, false);
 
 	// REMEMBER: The ExecUntil() call above will never return if the AutoExec section never finishes
 	// (e.g. infinite loop) or it uses Exit/ExitApp.
@@ -1107,23 +1105,81 @@ ResultType Script::AutoExecSection()
 	// Now that the auto-execute thread has finished, ensure that the very first g-item is always
 	// interruptible.  This avoids having to treat the first g-item as special in various places.
 	global_maximize_interruptibility(*g); // See below.
+	
+	mCurrentModule = &mDefaultModule; // Ensure this is set in case ListVars is used while idle.
 
 	return result;
 }
 
 
 
-ResultType Script::ExecuteModule(ScriptModule *aModule)
+void Script::ExecuteSubmodules(ScriptModule &aModule)
 {
-	if (!aModule->mFirstLine || aModule->mExecuted)
+	if (!aModule.IsFileModule())
+		return;
+
+	// Execute each sub-module of aModule except if *NoRun or *Lazy.
+	for (auto mod = aModule.mNext; mod && mod->mFileIndex == aModule.mFileIndex; mod = mod->mNext)
+		if (mod->mExecution == ExecutionPhase::Unspecified)
+			ExecuteModule(mod);
+}
+
+
+
+void Script::ExecuteImportedModules(ScriptImport &aImport)
+{
+	// Recursive call to execute top-down.
+	if (aImport.prev)
+		ExecuteImportedModules(*aImport.prev);
+
+	// Execute each of aModule's imported modules if aPhase matches the execution
+	// phase set either by the #Import or by default for the imported module.
+	if (aImport.execution == ExecutionPhase::Unspecified)
+		ExecuteModule(aImport.mod);
+}
+
+
+
+ResultType Script::ExecuteModule(ScriptModule *aModule, bool aNewThread)
+{
+	if (aModule->mExecution == ExecutionPhase::Started)
 		return OK;
-	auto current_func = g->CurrentFunc; // Can be non-null when called by SelfInitialize().
-	g->CurrentFunc = nullptr;
-	aModule->mExecuted = true; // Set first to block recursion in cases where imp->mod imports aModule.
-	auto prev = std::exchange(mCurrentModule, aModule);
-	auto result = aModule->mFirstLine->ExecUntil(UNTIL_RETURN);
-	mCurrentModule = prev;
-	g->CurrentFunc = current_func;
+	ResultType result = OK;
+	aModule->mExecution = ExecutionPhase::Started; // Set first to block recursion in cases where imp->mod imports aModule.
+	if (aModule->mLastGlobalImport)
+		ExecuteImportedModules(*aModule->mLastGlobalImport);
+	// The backup approach is used to avoid #MaxThreads imposing a limit on the recursion
+	// of module execution.  Sometimes g == &g_default (e.g. for calls via C callback or COM),
+	// in which case we want to avoid letting the module temporarily affect thread defaults.
+	// Backups could be avoided when g_nThreads < g_MaxThreadsTotal, but that would mean this
+	// counts toward the #MaxThreads limit (preventing other threads from launching) without
+	// actually being subject to the limit.
+	if (aModule->mFirstLine)
+	{
+		bool use_backup = g != &g_default;
+		global_struct backup;
+		if (aNewThread)
+		{
+			if (use_backup)
+				backup = *g;
+			else
+				++g;
+			InitNewThread(0, true, false);
+		}
+		auto prev = std::exchange(mCurrentModule, aModule);
+		result = aModule->mFirstLine->ExecUntil(UNTIL_RETURN);
+		if (g->ThrownToken)
+			FreeExceptionToken(g->ThrownToken);
+		mCurrentModule = prev;
+		if (aNewThread)
+		{
+			if (use_backup)
+				*g = backup;
+			else
+				--g;
+		}
+	}
+	ExecuteSubmodules(*aModule);
 	return result;
 }
 
@@ -1449,7 +1505,7 @@ void Script::TerminateApp(ExitReasons aExitReason, int aExitCode)
 		g_AllowInterruption = FALSE;
 		g->IsPaused = false;
 
-		for (auto mod = mLastModule; mod; mod = mod->mPrev)
+		for (auto mod = mFirstModule; mod; mod = mod->mNext)
 			ReleaseVarObjects(mod->mVars);
 		ReleaseStaticVarObjects(mFuncs);
 	}
@@ -1527,25 +1583,13 @@ UINT Script::LoadFromFile(LPCTSTR aFileSpec)
 	}
 #endif
 
-	// Place the default module at the beginning of the list in case #Import is used in #Module AHK.
-	ASSERT(mDefaultModule.mPrev == nullptr);
-	mDefaultModule.mPrev = &mBuiltinModule;
+	// Place the AHK module at the beginning of the list in case #Import is used in #Module AHK
+	// (in which case we need ResolveImports() to resolve them).
+	mBuiltinModule.mNext = &mDefaultModule;
+	mFirstModule = &mBuiltinModule;
 
 	if (!CloseCurrentModule() || !ResolveImports())
 		return LOADING_FAILED;
-
-	if (mBuiltinModule.mFirstLine) // `#Module AHK` was used.
-	{
-		// Add AHK module last, so it will execute first.  Must be done before Preparse calls.
-		// Other modules use a flagged alias (Var::SetImport) for every imported name to trigger
-		// module execution on first reference, but that would be wasteful for the built-in
-		// module since built-in functions are usually called very often and early.
-		mBuiltinModule.mPrev = mLastModule;
-		mLastModule = &mBuiltinModule;
-		// Ensure the list isn't circular:
-		ASSERT(mDefaultModule.mPrev == &mBuiltinModule);
-		mDefaultModule.mPrev = nullptr;
-	}
 
 	// Preparse all expressions and resolve all variable references.  The outer-most scope
 	// is preparsed first, then each function, working inward through all nested functions.
@@ -1779,6 +1823,14 @@ ResultType Script::OpenIncludedFile(TextStream *&ts, LPCTSTR aFileSpec, bool aAl
 		codepage = CP_UTF8;
 		ts = new TextMem();
 	}
+	else if (mInlineCode && !_tcscmp(aFileSpec, _T("*")))
+	{
+		textbuf.mBuffer = (void *)mInlineCode;
+		textbuf.mLength = (DWORD)strlen(mInlineCode);
+		filespec_to_open = textbuf;
+		codepage = CP_UTF8;
+		ts = new TextMem();
+	}
 	else if (*aFileSpec == '*' && aFileSpec[1] && (hRes = FindResource(NULL, aFileSpec + 1, RT_RCDATA)))
 	{
 		HGLOBAL hResData = LoadResource(NULL, hRes);
@@ -1978,7 +2030,7 @@ process_completed_line:
 		if (hotstring_start)
 		{
 			// Check for 'X' option early since escape sequence processing depends on it.
-			hotstring_execute = g_HSSameLineAction;
+			hotstring_execute = mCurrentModule->mHK.HS.ExecuteAction;
 			for (auto cp = hotstring_options; cp < hotstring_start; ++cp)
 				if (ctoupper(*cp) == 'X')
 				{
@@ -2093,7 +2145,7 @@ process_completed_line:
 				{
 					// Never use otb if text or raw mode is in effect for this hotstring.
 					// Either explicitly or via #hotstring.
-					bool uses_text_or_raw_mode = g_HSSendRaw;
+					bool uses_text_or_raw_mode = mCurrentModule->mHK.HS.SendRaw;
 					for (LPTSTR cp = hotstring_options; cp < hotstring_start; ++cp)
 						switch (ctoupper(*cp))
 						{
@@ -2205,7 +2257,7 @@ process_completed_line:
 						}
 						if (!hk->AddVariant(nullptr, no_suppress))
 							return ScriptError(ERR_OUTOFMEM, buf);
-						if (hook_is_mandatory || g_ForceKeybdHook)
+						if (hook_is_mandatory || mCurrentModule->mHK.UseHook)
 						{
 							// Require the hook for all variants of this hotkey if any variant requires it.
 							// This seems more intuitive than the old behaviour, which required $ or #UseHook
@@ -3824,7 +3876,7 @@ inline ResultType Script::IsDirective(LPTSTR aBuf)
 #ifdef CONFIG_HOOKS
 	if (IS_DIRECTIVE_MATCH(_T("#UseHook")))
 	{
-		if (!ConvertDirectiveBool(parameter, g_ForceKeybdHook, true))
+		if (!ConvertDirectiveBool(parameter, mCurrentModule->mHK.UseHook, true))
 			return ScriptError(ERR_PARAM1_INVALID, parameter);
 		return CONDITION_TRUE;
 	}
@@ -3862,6 +3914,7 @@ inline ResultType Script::IsDirective(LPTSTR aBuf)
 		if (fr != OK) // Only OK and FR_E_OUTOFMEM should be possible given how it's called.
 			return fr == FR_E_OUTOFMEM ? ScriptError(ERR_OUTOFMEM) : FAIL;
 
+		mCurrentModule->mHK.HotIf = g->HotCriterion;
 		g->HotCriterion->OriginalExpr = SimpleHeap::Alloc(parameter);
 		
 		if (!ParseAndAddLineInBlock(parameter, ACT_HOTKEY_IF)) // PreparseExpressions will change this to ACT_RETURN
@@ -3908,9 +3961,7 @@ inline ResultType Script::IsDirective(LPTSTR aBuf)
 			}
 			if (!Hotstring::ValidOptions(parameter))
 				return FAIL;
-			Hotstring::ParseOptions(parameter, g_HSPriority, g_HSKeyDelay, g_HSSendMode, g_HSCaseSensitive
-				, g_HSConformToCase, g_HSDoBackspace, g_HSOmitEndChar, g_HSSendRaw, g_HSEndCharRequired
-				, g_HSDetectWhenInsideWord, g_HSDoReset, g_HSSameLineAction, g_SuspendExemptHS);
+			Hotstring::ParseOptions(parameter, mCurrentModule->mHK.HS);
 		}
 		return CONDITION_TRUE;
 	}
@@ -3926,13 +3977,13 @@ inline ResultType Script::IsDirective(LPTSTR aBuf)
 				value = MAX_THREADS_LIMIT; // UPDATE: To avoid array overflow, this limit must by obeyed except where otherwise documented.
 			else if (value < 1)
 				value = 1;
-			g_MaxThreadsPerHotkey = value; // Note: g_MaxThreadsPerHotkey is UCHAR.
+			mCurrentModule->mHK.MaxThreadsPerHotkey = value; // Note: MaxThreadsPerHotkey is UCHAR.
 		}
 		return CONDITION_TRUE;
 	}
 	if (IS_DIRECTIVE_MATCH(_T("#MaxThreadsBuffer")))
 	{
-		if (!ConvertDirectiveBool(parameter, g_MaxThreadsBuffer, true))
+		if (!ConvertDirectiveBool(parameter, mCurrentModule->mHK.MaxThreadsBuffer, true))
 			return ScriptError(ERR_PARAM1_INVALID, parameter);
 		return CONDITION_TRUE;
 	}
@@ -3952,7 +4003,7 @@ inline ResultType Script::IsDirective(LPTSTR aBuf)
 
 	if (IS_DIRECTIVE_MATCH(_T("#SuspendExempt")))
 	{
-		if (!ConvertDirectiveBool(parameter, g_SuspendExempt, true))
+		if (!ConvertDirectiveBool(parameter, mCurrentModule->mHK.SuspendExempt, true))
 			return ScriptError(ERR_PARAM1_INVALID, aBuf);
 		return CONDITION_TRUE;
 	}
@@ -4010,7 +4061,7 @@ inline ResultType Script::IsDirective(LPTSTR aBuf)
 		if (!SendLevelIsValid(group))
 			return ScriptError(ERR_PARAM1_INVALID, aBuf);
 
-		g_InputLevel = group;
+		mCurrentModule->mHK.InputLevel = group;
 		return CONDITION_TRUE;
 	}
 #endif // CONFIG_HOOKS
@@ -4171,6 +4222,8 @@ inline ResultType Script::IsDirective(LPTSTR aBuf)
 		if (Object::IsValidStructPack(i))
 		{
 			mClassStructPack[mClassObjectCount] = (UCHAR)i;
+			if (!mClassObjectCount)
+				mCurrentModule->mStructPack = (UCHAR)i;
 			return CONDITION_TRUE;
 		}
 		return ScriptError(ERR_PARAM1_INVALID, parameter);
@@ -7901,7 +7954,7 @@ ResultType Script::AddGroup(LPCTSTR aGroupName)
 
 ResultType Script::PreparseExpressions()
 {
-	for (mCurrentModule = mLastModule; mCurrentModule; mCurrentModule = mCurrentModule->mPrev)
+	for (mCurrentModule = mFirstModule; mCurrentModule; mCurrentModule = mCurrentModule->mNext)
 		if (!PreparseExpressions(mCurrentModule->mFirstLine))
 			return FAIL;
 	return OK;
@@ -7980,7 +8033,7 @@ ResultType Script::PreparseExpressions(FuncList &aFuncs)
 
 ResultType Script::PreparseCommands()
 {
-	for (mCurrentModule = mLastModule; mCurrentModule; mCurrentModule = mCurrentModule->mPrev)
+	for (mCurrentModule = mFirstModule; mCurrentModule; mCurrentModule = mCurrentModule->mNext)
 		if (!PreparseCommands(mCurrentModule))
 			return FAIL;
 	mCurrentModule = &mDefaultModule; // Reset in case debugger queries properties prior to AutoExecSection().
@@ -10437,15 +10490,16 @@ void Line::FreeDerefBufIfLarge()
 
 
 // Maintain a circular queue of the lines most recently executed:
-#define LOG_LINE(line) \
+#define LOG_LINE_TICK(line, tick) \
 { \
 	sLog[sLogNext] = line; \
-	sLogTick[sLogNext++] = GetTickCount(); \
+	sLogTick[sLogNext++] = tick; \
 	if (sLogNext >= LINE_LOG_SIZE) \
 		sLogNext = 0; \
 	if (g_script.mTrace) \
 		(line)->TraceExecution(); \
 }
+#define LOG_LINE(line) LOG_LINE_TICK(line, GetTickCount())
 
 
 // Writes aText as a quoted JSON string into aBuf (capacity aCap), truncating
@@ -10637,7 +10691,10 @@ ResultType Line::ExecUntil(ExecUntilMode aMode, ResultToken *aResultToken, Line 
 		// At this point, a pause may have been triggered either by the above MsgSleep()
 		// or due to the action of a command (e.g. Pause, or perhaps tray menu "pause" was selected during Sleep):
 		if (g.IsPaused)
+		{
 			MsgWaitUnpause();
+			tick_now = GetTickCount();
+		}
 
 		// Do these only after the above has had its opportunity to spend a significant amount
 		// of time doing what it needed to do.  i.e. do these immediately before the line will actually
@@ -10645,7 +10702,7 @@ ResultType Line::ExecUntil(ExecUntilMode aMode, ResultToken *aResultToken, Line 
         g_script.mCurrLine = line;  // Simplifies error reporting when we get deep into function calls.
 
 		if (g.ListLinesIsEnabled)
-			LOG_LINE(line)
+			LOG_LINE_TICK(line, tick_now)
 
 		if (g_CoverageEnabled)
 			Coverage::HitLine(line);
@@ -12630,12 +12687,7 @@ ResultType Line::PerformAssign()
 		if (mArg[1].postfix->symbol == SYM_VAR && mArg[1].postfix->var->IsUninitialized())
 		{
 			auto var = mArg[1].postfix->var;
-			if (var->CanSelfInitialize()) // Imported variable.
-			{
-				auto result = var->SelfInitialize();
-				if (result != OK)
-					return result;
-			}
+			ASSERT(!var->CanSelfInitialize()); // is_expression should have been true in that case.
 			if (var->IsUninitialized() && mArg[1].postfix->var_usage == VARREF_READ)
 				return g_script.VarUnsetError(var);
 		}
@@ -13153,7 +13205,7 @@ ResultType Script::PreparseVarRefs()
 	}
 	g->CurrentFunc = nullptr;
 
-	for (mCurrentModule = mLastModule; mCurrentModule; mCurrentModule = mCurrentModule->mPrev)
+	for (mCurrentModule = mFirstModule; mCurrentModule; mCurrentModule = mCurrentModule->mNext)
 	{
 		ResolveIndirectImports();
 
@@ -13261,7 +13313,7 @@ ResultType Script::PreparseVarRefs(Line *aStartingLine)
 					// (unless it's a constant which was converted to SYM_OBJECT above).
 					arg.type = ARG_TYPE_NORMAL;
 				}
-				else
+				else if (!arg.postfix->var->CanSelfInitialize()) // Exclude imported global variables, which may need ExpandExpression to execute the module.
 				{
 					// This arg can be optimized by avoiding ExpandExpression.
 					arg.deref = (DerefType *)arg.postfix->var;

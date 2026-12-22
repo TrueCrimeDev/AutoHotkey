@@ -28,8 +28,7 @@ test('real engine: launch, run, stream stdout, clean exit', { skip: !HAVE_EXE },
     // Engine reports "stopped" when the script runs to completion.
     assert.match(response.status, /^stopp(ing|ed)$/);
 
-    // give the process a moment to flush and exit
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    assert.deepEqual(await launcher.waitForExit(5000), { code: 0 });
     const stdout = client.getOutput('stdout');
     assert.match(stdout, /hello-from-integration/); // raw Print passthrough
     assert.match(stdout, /fileappend-marker/);      // DBGp <stream> packet path

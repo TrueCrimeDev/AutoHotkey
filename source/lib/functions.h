@@ -16,7 +16,7 @@ md_func(CallbackFree, (In, UIntPtr, Callback))
 
 md_func_x(CaretGetPos, CaretGetPos, Bool32, (Out_Opt, Variant, X), (Out_Opt, Variant, Y))
 
-md_func(Check, (In, String, Source), (Ret, Object, RetVal))
+md_func(Check, (In, Variant, Source), (Ret, Object, RetVal))
 
 
 #ifdef CONFIG_CLIPBOARD

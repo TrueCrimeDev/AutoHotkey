@@ -5,14 +5,16 @@ Omit --wrapper to check the installed user profiles.
 """
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tempfile
 import unittest
+
+from console_version import expected_version
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--wrapper", type=Path)
@@ -21,17 +23,6 @@ options, remaining = parser.parse_known_args()
 if options.engine and not options.wrapper:
     parser.error("--engine requires --wrapper")
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def expected_version():
-    """RAW_AHK_VERSION from source/ahkversion.h, read as tests/test_console_cli.py
-    reads it, so a version bump needs no test edit. The +Console metadata is kept:
-    the `ahk` profile must resolve to this fork's console build, not a plain engine
-    of the same upstream version."""
-    text = (ROOT / "source/ahkversion.h").read_text(encoding="utf-8")
-    return re.search(r'#define RAW_AHK_VERSION "([^"]+)"', text).group(1)
-
-
 EXPECTED_VERSION = expected_version()
 SHELLS = [p for p in (shutil.which("pwsh"),
     str(Path(os.environ["WINDIR"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"))
@@ -48,8 +39,12 @@ class PowerShellCliTests(unittest.TestCase):
         # The first Windows PowerShell 5.1 launch on a fresh CI runner can take
         # longer than a case's 12 s (run 39685156323 timed out test_bare_command
         # while every later launch passed), so start each shell once up front.
-        for shell in SHELLS:
-            cls.run_ps(shell, "exit 0", timeout=120)
+        if len(SHELLS) > 1:
+            with ThreadPoolExecutor(max_workers=len(SHELLS)) as pool:
+                list(pool.map(lambda sh: cls.run_ps(sh, "exit 0", timeout=120), SHELLS))
+        else:
+            for shell in SHELLS:
+                cls.run_ps(shell, "exit 0", timeout=120)
 
     @staticmethod
     def run_ps(shell, command, cwd=None, timeout=12):
@@ -63,23 +58,45 @@ class PowerShellCliTests(unittest.TestCase):
         if options.engine:
             env["AHK_CONSOLE_EXE"] = str(options.engine.resolve())
         return subprocess.run([*args, "-EncodedCommand", encoded], cwd=cwd or ROOT, env=env,
-                              capture_output=True, timeout=timeout)
+                              capture_output=True, timeout=timeout,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
-    def check_all(self, command, expected, code=0, cwd=None):
-        for shell in SHELLS:
+    def check_batch(self, items):
+        """Run (command, expected, code, cwd) across all shells in parallel, then assert on main thread."""
+        tasks = [(shell, cmd, exp, code, cwd)
+                 for (cmd, exp, code, cwd) in items
+                 for shell in SHELLS]
+        if len(tasks) > 1:
+            workers = min(len(tasks), 4)
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                procs = list(pool.map(lambda t: self.run_ps(t[0], t[1], t[4]), tasks))
+        else:
+            procs = [self.run_ps(t[0], t[1], t[4]) for t in tasks]
+        for (shell, command, expected, code, _cwd), p in zip(tasks, procs):
             with self.subTest(shell=Path(shell).name, command=command):
-                p = self.run_ps(shell, command, cwd)
                 out = p.stdout.decode("utf-8", "replace").replace("\r", "")
                 err = p.stderr.decode("utf-8", "replace")
                 self.assertEqual(p.returncode, code, out + err)
                 self.assertIn(expected, out + err)
 
+    def check_all(self, command, expected, code=0, cwd=None):
+        self.check_batch([(command, expected, code, cwd)])
+
     def test_bare_command(self):
         self.check_all("ahk", "AutoHotkey v" + EXPECTED_VERSION)
 
     def test_help_spellings(self):
-        for spelling in ("help", "-h", "--h", "-help", "--help"):
-            self.check_all("ahk " + spelling, "Usage:")
+        # Start one shell per version. Each spelling still runs a fresh engine
+        # and must produce its own help text and successful native exit code.
+        self.check_all("""
+foreach ($flag in 'help', '-h', '--h', '-help', '--help') {
+    $helpText = ahk $flag 2>&1
+    if ($LASTEXITCODE -ne 0 -or !($helpText -match 'Usage:')) {
+        throw "ahk $flag returned $LASTEXITCODE with output $helpText"
+    }
+}
+'All help spellings passed'
+""", "All help spellings passed")
 
     def test_run_without_script_reports_usage(self):
         self.check_all("ahk run; exit $LASTEXITCODE", "script", 64)
@@ -91,22 +108,25 @@ class PowerShellCliTests(unittest.TestCase):
     def test_script_and_run_alias_preserve_arguments(self):
         with tempfile.TemporaryDirectory(prefix="ahk-cli-shell-") as td:
             script = Path(td) / "argument demo.ahk"
-            script.write_text('for arg in A_Args\n    Print(arg)\nExitApp(7)\n', encoding="utf-8")
-            for prefix in ("", "run "):
-                # Use each shell's native quoting rules; Windows PowerShell 5.1
-                # requires literal escaping for quotes and empty native arguments.
-                setup = "$nativeArgs = @('two words', '--help', 'quote\"inside', '')\n"
-                setup += "if ($PSVersionTable.PSVersion.Major -lt 7) { $nativeArgs = @('two words', '--help', 'quote\\\"inside', '\"\"') }\n"
-                self.check_all(setup + "ahk " + prefix + quote(script.name)
-                               + " @nativeArgs; exit $LASTEXITCODE",
-                               'two words\n--help\nquote"inside\n\n', 7, td)
+            script.write_text('#SingleInstance Off\nfor arg in A_Args\n    Print(arg)\nExitApp(7)\n', encoding="utf-8")
+            # Use each shell's native quoting rules; Windows PowerShell 5.1
+            # requires literal escaping for quotes and empty native arguments.
+            setup = "$nativeArgs = @('two words', '--help', 'quote\"inside', '')\n"
+            setup += "if ($PSVersionTable.PSVersion.Major -lt 7) { $nativeArgs = @('two words', '--help', 'quote\\\"inside', '\"\"') }\n"
+            self.check_batch([
+                (setup + "ahk " + prefix + quote(script.name) + " @nativeArgs; exit $LASTEXITCODE",
+                 'two words\n--help\nquote"inside\n\n', 7, td)
+                for prefix in ("", "run ")
+            ])
 
     def test_check_and_test_modes(self):
         with tempfile.TemporaryDirectory(prefix="ahk-cli-shell-") as td:
             script = Path(td) / "safe.ahk"
-            script.write_text('Print("script ran")\n', encoding="utf-8")
-            self.check_all("ahk check /Diag=json " + quote(script), '"status":"pass"')
-            self.check_all("ahk test " + quote(script), "script ran")
+            script.write_text('#SingleInstance Off\nPrint("script ran")\n', encoding="utf-8")
+            self.check_batch([
+                ("ahk check /Diag=json " + quote(script), '"status":"pass"', 0, None),
+                ("ahk test " + quote(script), "script ran", 0, None),
+            ])
 
     def test_pipeline_repl_receives_input_and_returns_json(self):
         command = "'40+2' | ahk repl /Diag=json | ConvertFrom-Json | ForEach-Object { 'RESULT=' + $_.value }"

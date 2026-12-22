@@ -297,6 +297,41 @@ Print(JSON.Stringify({{ok:valid.Ok, validDiagnostics:valid.Diagnostics.Length,
         self.assertEqual(record["sentinel"], 42)
         self.assertFalse(marker.exists())
 
+    def test_check_rejects_nul_with_a_source_location(self):
+        for expression, location in (
+            ('Chr(0) "x := 1"', (1, 1)),
+            ('"x := 1" Chr(0) "1 +"', (1, 7)),
+            ('"x := 1" Chr(13) Chr(10) "y := 2" Chr(0)', (2, 7)),
+            ('Chr(10) Chr(10) Chr(0) Chr(0)', (3, 1)),
+        ):
+            with self.subTest(expression=expression):
+                result = self.run_script(f'''global checked := Check({expression})
+Print(JSON.Stringify([checked.Ok, checked.Raw, checked.Diagnostics]))
+''')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                ok, raw, diagnostics = json.loads(result.stdout)
+                self.assertEqual((ok, raw, len(diagnostics)), (0, "", 1))
+                d = diagnostics[0]
+                self.assertEqual((d["Type"], d["Severity"], d["Code"]), ("SyntaxError", "error", 13))
+                self.assertEqual((d["Line"], d["Column"]), location)
+                self.assertIn("U+0000", d["Message"])
+
+    def test_check_decoded_fields_match_full_utf8_record(self):
+        for suffix in ("é" * 2045, "é" * 2045 + "x", "é" * 2046,
+                       "é" * 3000 + ' "日本語\\tail"'):
+            expected = "x = " + suffix
+            with self.subTest(utf8_bytes=len(expected.encode("utf-8"))):
+                result = self.run_script(f'''global checked := Check('{expected}')
+Print(JSON.Stringify([checked.Ok, checked.Raw, checked.Diagnostics[1]]))
+''')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                ok, raw, diagnostic = json.loads(result.stdout)
+                self.assertEqual(ok, 0)
+                record = json.loads(raw)
+                self.assertEqual(record["extra"], expected)
+                for field in ("Severity", "Type", "Code", "Message", "Extra", "File", "Line", "Column"):
+                    self.assertEqual(diagnostic[field], record[field.lower()])
+
     def uncaught_report(self, source):
         result = self.run_script(source)
         self.assertEqual(result.returncode, 10, result.stderr)

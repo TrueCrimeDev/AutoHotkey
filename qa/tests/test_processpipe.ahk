@@ -89,12 +89,36 @@ wide := Write("wide.ahk", '
 s := ""
 Loop 100000
     s .= "é"
-Print(s)
+Print(s "``ntail")
 )')
 p := Engine(wide)
 line := p.ReadLine(30)
 Assert.eq(StrLen(line), 100000, "200 KB single line decoded across pipe chunks")
+Assert.eq(p.ReadLine(5), "tail", "next line survives large buffer compaction")
 p.Wait(5)
+
+; A timed-out line stays buffered. Resume it, mix in Read(), then consume a
+; final unterminated line. The child waits for an explicit request at each step.
+partial := Write("partial.ahk", '
+(
+stdin := FileOpen("*", "r", "UTF-8")
+FileAppend("prefix", "*")
+stdin.ReadLine()
+FileAppend("suffix``r``nsecond``nthird", "*")
+stdin.ReadLine()
+FileAppend("last", "*")
+)')
+p := Engine(partial)
+Assert.throws(() => p.ReadLine(0.1), "partial line times out", "Timeout")
+p.SendLine("continue")
+Assert.eq(p.ReadLine(5), "prefixsuffix", "resume a partial line after timeout")
+Assert.eq(p.ReadLine(5), "second", "reuse the next buffered line")
+Assert.throws(() => p.ReadLine(0.1), "second partial line times out", "Timeout")
+Assert.eq(p.Read(), "third", "Read returns a scanned partial line")
+p.SendLine("finish")
+Assert.eq(p.ReadLine(5), "last", "Read resets the line cursor and EOF ends the line")
+Assert.truthy(p.AtEOF, "EOF after the unterminated line")
+Assert.eq(p.Wait(5), 0, "partial line child exits")
 
 ; --- argument quoting ---------------------------------------------------------------
 argsScript := Write("args.ahk", '
@@ -119,14 +143,14 @@ stay := Write("stay.ahk", '
 (
 Persistent()
 SetTimer(() => 0, 1000)
+Print("ready")
 )')
 p := Engine(stay)
 pid := p.PID
-Sleep(200)
+Assert.eq(p.ReadLine(5), "ready", "persistent child started")
 Assert.truthy(ProcessExist(pid), "persistent child alive")
 p := ""
-Sleep(300)
-Assert.falsy(ProcessExist(pid), "child killed when the object is released")
+Assert.falsy(ProcessWaitClose(pid, 5), "child killed when the object is released")
 
 ; --- errors -----------------------------------------------------------------------------
 Assert.throws(() => ProcessPipe("definitely-not-a-program-" A_TickCount ".exe"), "missing program throws OSError", "")
@@ -200,7 +224,7 @@ Print("b")
 Print("c")
 )')
 p := Engine(quick)
-Sleep(400)
+Assert.falsy(ProcessWaitClose(p.PID, 5), "child exits before first pipe read")
 Assert.eq(p.ReadLine(2) p.ReadLine(2) p.ReadLine(2), "abc", "early output buffered")
 Assert.eq(p.Wait(5), 0, "quick exit")
 

@@ -15,13 +15,14 @@ ENGINE = Path(sys.argv.pop(1)).resolve()
 
 
 class ConsoleTraceTests(unittest.TestCase):
-    def run_script(self, source, *options, trace=True, files=None):
+    def run_script(self, source, *options, trace=True, files=None, headless=True):
         with tempfile.TemporaryDirectory(prefix="ahk-trace-") as td:
             script = Path(td) / "trace.ahk"
             script.write_text(source, encoding="utf-8-sig")
             for name, text in (files or {}).items():
                 Path(td, name).write_text(text, encoding="utf-8-sig")
-            result = subprocess.run([str(ENGINE), "/Headless", *(["/Trace"] if trace else []),
+            result = subprocess.run([str(ENGINE), *(["/Headless"] if headless else []),
+                                     *(["/Trace"] if trace else []),
                                      *options, str(script)], capture_output=True, timeout=8,
                                     encoding="utf-8", errors="strict",
                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -55,6 +56,18 @@ class ConsoleTraceTests(unittest.TestCase):
         self.assertIn('q"', by_line[4]["text"])
         self.assertIn("\\", by_line[4]["text"])
         self.assertEqual(stdout, "")
+
+    def test_trace_does_not_answer_dialogs(self):
+        source = 'Print(MsgBox("Trace regression", "AHK console test", "YesNo T0.2"))\n'
+        out, err = self.run_script(source, headless=False)
+        self.assertEqual(out.strip(), "Timeout")
+        self.assertIn("[trace]", err)
+        self.assertNotIn("Headless MsgBox", err)
+        for default, answer in (("Default1", "Yes"), ("Default2", "No")):
+            with self.subTest(default=default):
+                out, err = self.run_script(source.replace("YesNo", "YesNo " + default))
+                self.assertEqual(out.strip(), answer)
+                self.assertIn("Headless MsgBox", err)
 
     def test_trace_format_is_validated(self):
         with tempfile.TemporaryDirectory(prefix="ahk-trace-") as td:

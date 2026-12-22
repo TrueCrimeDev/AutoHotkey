@@ -60,8 +60,11 @@ class JsonObject : public Object
 	static UINT32 HashKey(LPCTSTR aKey);
 	void RebuildIndex();
 	void DropIndex();
-	Slot *Find(LPCTSTR aKey) const;
+	Slot *Find(LPCTSTR aKey, UINT32 aHash) const;
+	Slot *Find(LPCTSTR aKey) const { return Find(aKey, HashKey(aKey)); }
 	bool Grow(index_t aNeeded);
+	// The caller has already checked for duplicates and computed the hash.
+	bool Append(LPCTSTR aKey, UINT32 aHash, ExprTokenType &aValue, JsonTag aTag);
 
 public:
 	static Object *sPrototype;
@@ -77,9 +80,6 @@ public:
 	JsonTag TagAt(index_t aIndex) const { return mSlot[aIndex].tag; }
 	void ValueAt(index_t aIndex, ExprTokenType &aToken) { mSlot[aIndex].value.ToToken(aToken); }
 
-	// Appends without checking for an existing key — for the parser's fast path
-	// when duplicates are impossible or already resolved.
-	bool Append(LPCTSTR aKey, ExprTokenType &aValue, JsonTag aTag);
 	bool SetItem(LPCTSTR aKey, ExprTokenType &aValue, JsonTag aTag);
 	bool GetItem(LPCTSTR aKey, ExprTokenType &aToken) const;
 	bool HasItem(LPCTSTR aKey) const { return Find(aKey) != nullptr; }
@@ -87,12 +87,12 @@ public:
 	void ClearItems();
 
 	// Script-visible members.
-	FResult get___Item(StrArg aKey, ResultToken &aRetVal);
-	FResult set___Item(ExprTokenType &aValue, StrArg aKey);
-	FResult Has(StrArg aKey, BOOL &aRetVal);
-	FResult Get(StrArg aKey, ExprTokenType *aDefault, ResultToken &aRetVal);
-	FResult Set(StrArg aKey, ExprTokenType &aValue);
-	FResult Delete(StrArg aKey, ResultToken &aRetVal);
+	FResult get___Item(ExprTokenType &aKey, ResultToken &aRetVal);
+	FResult set___Item(ExprTokenType &aValue, ExprTokenType &aKey);
+	FResult Has(ExprTokenType &aKey, BOOL &aRetVal);
+	FResult Get(ExprTokenType &aKey, ExprTokenType *aDefault, ResultToken &aRetVal);
+	FResult Set(ExprTokenType &aKey, ExprTokenType &aValue);
+	FResult Delete(ExprTokenType &aKey, ResultToken &aRetVal);
 	FResult Clear();
 	FResult Clone(IObject *&aRetVal);
 	FResult get_Count(UINT &aRetVal);
@@ -110,8 +110,9 @@ public:
 class JsonArray : public Array
 {
 	JsonTag *mTags = nullptr;
-	index_t mTagCount = 0;
+	index_t mTagCount = 0, mTagCap = 0;
 
+	bool EnsureTagCapacity(index_t aRequired);
 	ResultType OnInsert(index_t aIndex, index_t aCount) override;
 	void OnRemove(index_t aIndex, index_t aCount) override;
 	void OnSet(index_t aIndex) override;

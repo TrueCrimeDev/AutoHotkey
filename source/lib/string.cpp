@@ -1375,6 +1375,53 @@ BIF_DECL(BIF_Chr)
 
 
 
+static size_t FormatCountedString(LPTSTR aTarget, LPCTSTR aSpec, const ExprTokenType &aValue, TCHAR aCase)
+{
+	size_t length = aValue.marker_length;
+	if (aSpec[1] == 's' && !aCase)
+	{
+		if (aTarget)
+			tmemcpy(aTarget, aValue.marker, length);
+		return length;
+	}
+
+	bool left = false, zero = false;
+	LPCTSTR p = aSpec + 1;
+	for (; *p && _tcschr(_T("-+0 #"), *p); ++p)
+	{
+		left |= *p == '-';
+		zero |= *p == '0';
+	}
+	size_t width = _tcstoul(p, nullptr, 10);
+	if (LPCTSTR dot = _tcschr(p, '.'))
+	{
+		size_t precision = _tcstoul(dot + 1, nullptr, 10);
+		if (precision < length)
+			length = precision;
+	}
+	size_t padding = width > length ? width - length : 0;
+	if (aTarget)
+	{
+		tmemset(aTarget + (left ? length : 0), zero && !left ? '0' : ' ', padding);
+		LPTSTR text = aTarget + (left ? 0 : padding);
+		tmemcpy(text, aValue.marker, length);
+		if (aCase)
+		{
+			aTarget[length + padding] = '\0';
+			for (LPTSTR part = text; part < text + length; part += _tcslen(part) + 1)
+			{
+				switch (aCase)
+				{
+				case 'U': CharUpper(part); break;
+				case 'L': CharLower(part); break;
+				case 'T': StrToTitleCase(part); break;
+				}
+			}
+		}
+	}
+	return length + padding;
+}
+
 BIF_DECL(BIF_Format)
 {
 	if (TokenIsPureNumeric(*aParam[0]))
@@ -1383,9 +1430,12 @@ BIF_DECL(BIF_Format)
 	if (ParamIndexToObject(0))
 		_f_throw_param(0, _T("String"));
 
-	LPCTSTR fmt = ParamIndexToString(0), lit, cp, cp_end, cp_spec;
+	size_t fmt_length;
+	LPCTSTR fmt = ParamIndexToString(0, nullptr, &fmt_length), lit, cp, cp_end, cp_spec;
+	LPCTSTR fmt_end = fmt + fmt_length;
 	LPTSTR target = NULL;
-	int size = 0, spec_len;
+	__int64 size = 0;
+	int spec_len;
 	int param, last_param;
 	TCHAR number_buf[MAX_NUMBER_SIZE];
 	TCHAR spec[12+MAX_INTEGER_LENGTH*2];
@@ -1400,18 +1450,18 @@ BIF_DECL(BIF_Format)
 		for (lit = cp = fmt;; )
 		{
 			// Find next placeholder.
-			for (cp_end = cp; *cp_end && *cp_end != '{'; ++cp_end);
+			for (cp_end = cp; cp_end < fmt_end && *cp_end != '{'; ++cp_end);
 			if (cp_end > lit)
 			{
 				// Handle literal text to the left of the placeholder.
 				if (target)
 					tmemcpy(target, lit, cp_end - lit), target += cp_end - lit;
 				else
-					size += int(cp_end - lit);
+					size += cp_end - lit;
 				lit = cp_end; // Mark this as the next literal character (to be overridden below if it's a valid placeholder).
 			}
 			cp = cp_end;
-			if (!*cp)
+			if (cp == fmt_end)
 				break;
 			// else: Implies *cp == '{'.
 			++cp;
@@ -1497,7 +1547,7 @@ BIF_DECL(BIF_Format)
 			{
 				if (ParamIndexToObject(param))
 					_f_throw_param(param, _T("String"));
-				value.marker = ParamIndexToString(param, number_buf);
+				value.marker = ParamIndexToString(param, number_buf, &value.marker_length);
 			}
 			else
 			{
@@ -1518,7 +1568,16 @@ BIF_DECL(BIF_Format)
 			// Now that validation is complete, set last_param for use by the next {} or {:fmt}.
 			last_param = param;
 			
-			if (target)
+			if (value.symbol == SYM_STRING && (spec_len == 2 && !custom_format
+				|| _tcsnlen(value.marker, value.marker_length) < value.marker_length))
+			{
+				size_t written = FormatCountedString(target, spec, value, custom_format);
+				if (target)
+					target += written;
+				else
+					size += written;
+			}
+			else if (target)
 			{
 				int len = _stprintf(target, spec, value.value_int64);
 				switch (custom_format)
@@ -1531,7 +1590,12 @@ BIF_DECL(BIF_Format)
 				target += len;
 			}
 			else
-				size += _sctprintf(spec, value.value_int64);
+			{
+				int len = _sctprintf(spec, value.value_int64);
+				if (len < 0)
+					_f_throw_param(0);
+				size += len;
+			}
 		}
 		if (target)
 		{
@@ -1540,7 +1604,12 @@ BIF_DECL(BIF_Format)
 			return;
 		}
 		// Finished first pass (calculating required size).
-		if (!TokenSetResult(aResultToken, NULL, size))
+		if (size >= INT_MAX)
+		{
+			aResultToken.MemoryError();
+			return;
+		}
+		if (!TokenSetResult(aResultToken, NULL, (size_t)size))
 			return;
 		target = aResultToken.marker;
 	}

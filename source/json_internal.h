@@ -47,6 +47,8 @@ struct JsonBuf
 	void Terminate() { if (Reserve(1)) data[len] = '\0'; }
 };
 
+bool ReadJsonString(LPCTSTR aText, size_t aLength, JsonBuf &aOut);
+
 struct JsonWriteOpts
 {
 	LPTSTR space = nullptr;   // indent unit; nullptr = compact

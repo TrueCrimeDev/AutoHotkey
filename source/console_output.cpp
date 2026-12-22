@@ -14,23 +14,30 @@ void ConsoleOutput::WriteProtocolLine(HANDLE hOut, LPCTSTR text, int wlen)
 
 	int u8len = wlen > 0 ? WideCharToMultiByte(CP_UTF8, 0, text, wlen, nullptr, 0, nullptr, nullptr) : 0;
 
+	if (wlen < 0 || (wlen && !u8len))
+		return;
+	const DWORD size = (DWORD)u8len + 1;
+
 	// ShowMainWindow can pass up to 64K TCHARs (~192 KB as UTF-8), too much for _alloca,
 	// so fall back to the heap for big payloads.
 	char *heap_buf = nullptr;
 	char *buf;
-	if (u8len + 1 > 16384)
+	if (size > 16384)
 	{
-		if (  !(heap_buf = (char *)malloc(u8len + 1))  )
+		if (  !(heap_buf = (char *)malloc(size))  )
 			return;
 		buf = heap_buf;
 	}
 	else
-		buf = (char *)_alloca(u8len + 1);
-	if (u8len > 0)
-		WideCharToMultiByte(CP_UTF8, 0, text, wlen, buf, u8len, nullptr, nullptr);
+		buf = (char *)_alloca(size);
+	if (u8len && WideCharToMultiByte(CP_UTF8, 0, text, wlen, buf, u8len, nullptr, nullptr) != u8len)
+	{
+		free(heap_buf);
+		return;
+	}
 	buf[u8len] = '\n';
 
-	DWORD written, offset = 0, size = (DWORD)(u8len + 1);
+	DWORD written, offset = 0;
 	while (offset < size && WriteFile(hOut, buf + offset, size - offset, &written, nullptr) && written)
 		offset += written;
 	free(heap_buf);
@@ -38,6 +45,8 @@ void ConsoleOutput::WriteProtocolLine(HANDLE hOut, LPCTSTR text, int wlen)
 
 void PrintWideLine(LPCTSTR text, int wlen)
 {
+	if (wlen < 0 || wlen >= INT_MAX || (size_t)wlen > SIZE_MAX / sizeof(TCHAR) - 2)
+		return;
 #ifdef CONFIG_DEBUGGER
 	if (g_Debugger.HasStdOutHook())
 	{
@@ -49,7 +58,7 @@ void PrintWideLine(LPCTSTR text, int wlen)
 		tmemcpy(line.get(), text, wlen);
 		line.get()[wlen] = '\n';
 		line.get()[wlen + 1] = '\0';
-		if (g_Debugger.OutputStdOut(line.get()))
+		if (g_Debugger.OutputStdOut(line.get(), wlen + 1))
 			return;
 	}
 #endif
@@ -68,11 +77,17 @@ BIF_DECL(BIF_Print)
 		return;
 	}
 
+	size_t length;
 	if (aParamCount == 1)
 	{
 		TCHAR num_buf[MAX_NUMBER_SIZE];
-		LPTSTR text = TokenToString(*aParam[0], num_buf);
-		PrintWideLine(text, (int)_tcslen(text));
+		LPTSTR text = TokenToString(*aParam[0], num_buf, &length);
+		if (length >= INT_MAX)
+		{
+			aResultToken.MemoryError();
+			return;
+		}
+		PrintWideLine(text, (int)length);
 		aResultToken.SetValue(_T(""), 0);
 		return;
 	}
@@ -82,8 +97,8 @@ BIF_DECL(BIF_Print)
 	if (aResultToken.Exited()) // Format raised; bubble up.
 		return;
 
-	LPCTSTR text = TokenToString(aResultToken, nullptr);
-	PrintWideLine(text, text ? (int)_tcslen(text) : 0);
+	LPCTSTR text = TokenToString(aResultToken, nullptr, &length);
+	PrintWideLine(text, (int)length);
 
 	// Reset aResultToken to blank (Print returns nothing), releasing any mem Format allocated.
 	if (aResultToken.mem_to_free)

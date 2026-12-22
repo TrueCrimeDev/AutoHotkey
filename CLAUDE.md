@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-A native AutoHotkey `2.1-alpha.40+Console` fork. The engine supplies shell
+A native AutoHotkey `2.1-alpha.41+Console` fork. The engine supplies shell
 commands, structured diagnostics, Eval, JSON, Inspect, ProcessPipe, source
 introspection, coverage, and an MCP server. The TypeScript debugger integrations
 under `debugger-tool/` are separate consumers of the engine's DBGp protocol.
@@ -134,10 +134,16 @@ one in view. The clipboard is still shared with the user's session.
 `{"kind":"check","status":"pass"}` with `--diag=json`) on stdout and returns 0;
 it returns 13 for a syntax failure and also when the script file is missing
 (`Script file not found.`, line 0), so read the diagnostic before calling it a
-syntax error. `run` returns 12 for parse errors and 10 for uncaught runtime
+syntax error. `check` takes any number of files, folders and wildcards and gives
+one verdict (`CHECK FAIL (1 of 12)`); an engine whose `--capabilities` lacks
+`checkPaths` checks only the first and ignores the rest. A call to a missing
+function is only a warning, so `check` passes it unless `--strict` is given.
+`--timeout=SECONDS` stops a hung `run` or `test` with exit 124 and the line it
+was on, and `-e "code"` runs code without a file (see `updates.md` §30). `run` returns 12 for parse errors and 10 for uncaught runtime
 errors. `test` returns 0 on pass and 14 only for an explicit `ExitApp(14)`, a
 persistent script, or an execution failure; an uncaught error inside a test
-still returns 10. Diagnostics go to stderr (one flat JSON object per line with
+still returns 10, and `Exit(n)` or `ExitApp(n)` returns `n`. A nonzero `Exit(n)`
+prints `TEST FAIL`; an engine before PR #46 printed `TEST PASS` and returned 0. Diagnostics go to stderr (one flat JSON object per line with
 `--diag=json`), but `#Warn ..., StdOut` sends warnings to stdout, so read both
 streams. `/ErrorStdOut` only selects encoding and color here; it does not move
 diagnostics to stdout. Read `--capabilities` for the complete exit-code
@@ -311,7 +317,8 @@ assigned a value.`, names it.
   never revives the source keyword. Options: `Container` ("JSON.Object"|"Map"),
   `Booleans`/`Null` ("integer"/"empty"|"native" for `JSON.True/False/Null`
   singletons, which round-trip inside arrays too), `MaxDepth`, `AllowComments`,
-  `AllowTrailingCommas`, `EnsureAscii`, `EscapeSlash`. `JSON.True`/`False`/`Null`
+  `AllowTrailingCommas`, `EnsureAscii`, `EscapeSlash`, `StrictNumberRange` (reject
+  a number that overflows a double or rounds to zero). `JSON.True`/`False`/`Null`
   are getter-only: assigning one throws `Error` "Property is read-only."
   (`DefineProp`/`DeleteProp` can still replace or remove them, as for any
   built-in member; Parse and Stringify keep using the originals). `JSON` is a
@@ -451,18 +458,36 @@ DBGp commands: `run`, `step_into`, `step_over`, `breakpoint_set`, `property_get`
 
 ---
 
-# Current State & Open Items (updated 2026-12-07)
+# Current State & Open Items (updated 2026-12-21)
 
-- Target language version: `2.1-alpha.40+Console`, based on the upstream tag
-  `v2.1-alpha.40` (`9d0f7605`, released 2026-12-06), merged as `80957d1e`
-  (PR #43, branch `m1/upstream-alpha40`); the version string followed in
-  `adb06055`. Release notes for alpha.21-40 are
-  in `docs/alpha/`. How each alpha merged, the regressions it brought and
-  the fork's fixes are in WORKLOG Sessions 17-22 and 25.
+- Target language version: `2.1-alpha.41+Console`, based on the upstream tag
+  `v2.1-alpha.41` (`6b94344c`, released 2026-12-20), merged as `8e595dea`
+  (PR #47). Alpha.40 (`9d0f7605`) came in as `80957d1e` (PR #43). Release
+  notes for alpha.21-41 are in `docs/alpha/`. How each alpha merged, the
+  regressions it brought and the fork's fixes are in WORKLOG Sessions 17-22,
+  25 and 26; the speed, build and console work of 2026-12-21 (PRs #48, #46
+  and #49) is in Sessions 27-29.
+- Alpha.41 changed module startup: `__Main` runs first, an `#Import` runs
+  the imported module before the importing one (unless `*Lazy` or
+  `*NoRun`), sub-modules nothing imports run after `__Main` in order of
+  definition, and each sub-module runs in its own thread. Hotkey directives
+  and `#Hotstring` options apply only inside their own module. Upstream
+  replaced `ScriptModule::mPrev` with `mNext` from `mFirstModule`, which
+  the fork's `GetLine` and coverage now walk.
+- Local CMake builds leave whole-program optimization off, so editing one file
+  rebuilds in about a second. CI passes `-DAHK_LTO=ON` for the engines it tests
+  and publishes; do the same to reproduce a published engine. `--version` gets
+  its revision from `cmake/BuildRevision.cmake` on every build and says
+  `-dirty` as soon as a tracked file differs from the commit (before
+  2026-12-21 an unstaged edit still reported a clean one).
 - Always verify the actual executable's `--version` and hash; `bin/` may be
-  stale. Since 2026-12-07 all four `bin/AutoHotkey{64,32}{,Console}.exe` are
-  the local MSVC build of `adb06055` (alpha.40). The only older engines kept
-  are x64 pairs: `bin/*.7d6bc796.bak` (alpha.39 with the fork's 2026-11-16
+  stale. Since 2026-12-21 all four `bin/AutoHotkey{64,32}{,Console}.exe` are a
+  local MSVC build, with `-DAHK_LTO=ON`, of `alpha` at the merge of PR #49.
+  mingw has no local toolchain, so only CI builds it. Earlier engines are
+  kept in sets of four: `bin/*.c8bc9f83.bak` (alpha.41 as merged, before PRs
+  #48, #46 and #49), `bin/*.61e6223f.bak` (alpha.40 with PR #44's fixes) and
+  `bin/*.adb06055.bak` (alpha.40 as merged); and in x64 pairs:
+  `bin/*.7d6bc796.bak` (alpha.39 with the fork's 2026-11-16
   work), `bin/*.be8ecff3.bak` (before `/Headless` dialogs and `eval`),
   `bin/*.560b1f7e.bak` (alpha.39 as merged) and `bin/*.a6763d81.bak`
   (alpha.38). `bin/archive/` still holds the alpha.30-era builds.
@@ -490,7 +515,8 @@ DBGp commands: `run`, `step_into`, `step_over`, `breakpoint_set`, `property_get`
   Harness is an explicit optional target. CI gates Console for MSVC x64,
   MSVC Win32, and mingw x64, then publishes tag releases and checksums.
 - `qa/` is the subprocess regression suite; `tests/run_console_gate.py ENGINE`
-  is the aggregate boundary. Use an explicit engine path from `BUILD.md`.
+  is the aggregate boundary. Both run in parallel (about 10 s here): `--jobs 1`
+  with `AHK_QA_JOBS=1` runs them one at a time to diagnose a failure. Use an explicit engine path from `BUILD.md`.
   `AHK_QA_JUNIT=<path>` makes `qa/run.ahk` write JUnit XML (one testsuite per
   file, one testcase per assertion), as `AHK_TEST_JUNIT` does for
   `tests/Test.ahk` suites; `qa/README.md` gives the shape. A relative path
@@ -535,7 +561,8 @@ Open items:
   Print copy of that example on `f14d74270a2b` runs `NeverUsed`, `Formatter`,
   `Logger`, then `__Main`). Rechecked on alpha.39: module bodies run in
   reverse order of creation, `__Main` last, and an `#Import` does not
-  reorder them.
+  reorder them. Alpha.41 changed the order (`__Main` first; see above);
+  modules still all run at startup, and section 9 pins the new order.
 - [x] FIXED 2026-11-16 (`ac51392e`): `/Headless` did not suppress `MsgBox`,
   `InputBox`, `FileSelect` or `DirSelect`. Each now answers as Enter would
   (Cancel for the file dialogs) and reports through
@@ -581,7 +608,7 @@ skipped, as on any non-tag run) and are marked [x] below with how they were veri
 - [x] FIXED 2026-11-16 (`cafc3c72`): JSON `MaxDepth` checked each value's depth with the root at 0 in the parser but counted containers in the writer, so an innermost empty container one level deeper parsed (and `Validate` accepted it) but could not re-serialize: `[[]]` with `MaxDepth: 1`, or 257 nested `[]` by default. `ParseValue`/`SkipValue` now reject a container at depth `MaxDepth` (level `MaxDepth + 1`), as `Enter` does. Pinned by `qa/tests/test_json.ahk` (`json.maxdepth.*`).
 - [x] FIXED 2026-11-16 (`be8ecff3`): with `AllowTopLevelScalar: false`, `Parse`/`ParseAt` reported `(line 1, col 1, pos 1)` wherever the scalar was and `ParseAt` left `Pos` on it, so a catch-and-continue loop never advanced; `Validate` reported the position after the value (Line 3, Col 6, Pos 8 for "\n\n   42"). All three now report where the scalar starts (line 3, col 4, pos 6), using the start the scanner records for the top-level value (`JsonScanner::MarkTop`/`FailAtTop`), and `ParseAt` moves `Pos` past the rejected scalar. Fixing it showed that every `ParseAt` error counted its line from `Pos` but its column from the start of `Text`; `ThrowParseAtError` now recounts both from the start of `Text`, only on failure. Pinned by four `qa/tests/test_json.ahk` asserts, all failing on `560b1f7e`.
 - [x] FIXED 2026-10-08 (`47bc3fcb`): `Check()` built its single diagnostic from the first record of any severity, so a VarUnset warning printed before a missing `Goto` label gave `Ok=0` with only the warning. `CheckFindDiagRecord` (`source/console_check.cpp:206`) now takes the first `error` or `critical` record, and the first record of any severity only when none is an error. Verified: `qa/tests/test_check_severity.ahk` 22/22; on `x := neverAssigned` + `Goto NoSuchLabel`, `Diagnostics[1]` is Severity "error", Code 13, Line 2, "Label not found in current scope."; after two warnings, `break` on line 3 is reported; a warning-only source gives `Ok=1` and no diagnostics.
-- [ ] `Check()` field extraction (`source/console_check.cpp:111`, `:138`) still searches from the chosen record to the end of the captured output, so a key missing from that record would be read from a later one. Both emitters write every field today (from source).
+- [x] FIXED (PR #46): `Check()` field extraction searched from the chosen record to the end of the captured output, so a key missing from that record would have been read from a later one. `CheckRecord` stops at the end of the record's line.
 - [x] FIXED 2026-10-09 (`m1/dbgp-property-data`): DBGp `WritePropertyData` (same in upstream alpha.33 and v2.0) staged UTF-8 at the buffer tail and base64-encoded it forward over unread bytes (one 196000-byte value via `property_get -m 0` arrived 192142 bytes wrong from offset 1953 while a 140000-byte one arrived intact; the damage depended on the value's size), and its sizing loop counted a surrogate pair as 7 bytes (three emoji: `size="21"` for 12 bytes) with `-m 5` splitting the pair into U+FFFD. `source/Debugger.cpp` now reserves the UTF-8 scratch area beyond the encoded data's end and skips the low surrogate it has counted. Verified: `tests/test_debugger_property_data.py` 4/4 (16 failures on the previous engine: 90000- and 180000-byte values corrupt from bytes 32721 and 65925, `size="20"` for 14 bytes). Upstream fixed the large-value corruption separately in v2.0 (`b71f5841`, reached alpha.39 through its `v2.0` merge); the alpha.39 merge kept the fork's `Debugger.cpp`.
 - [x] FIXED 2026-10-08 (`76973889` lost connection, `f14d7427` refused connect): `Debugger::FatalError` showed a modal Yes/No box even under `/Headless` on a failed connect or a lost connection (only `/Debug=stdio` printed it). The refused-connect Abort/Retry/Ignore box in `SocketTransport::Connect`, which comes before FatalError, was folded into this item's "failed connect" case; `76973889` fixed only the lost connection, and `f14d7427` fixed the refused connect. Both now take `DebuggerErrorsToStdErr()` (`source/Debugger.cpp:2481`: `g_DebugStdio || mErrorStdOut || mHeadless`, Script::ShowError's test) and print one notice through `PrintErrorStdOut` (`ReportContinuingWithoutDebugger`, `:2506`). Verified: `tests/test_debugger_fatal.py` 3/3 on `bin/AutoHotkey64Console.exe`; probes on bound-then-closed ports print `Debugger error: Could not connect to localhost:PORT; continuing without the debugger.` (no flags, `/Headless`, `/StdErrFile` byte-identical), an RST after the init packet prints `Connection to localhost:PORT lost; ...`, `/Debug=stdio` with stdin closed prints `Connection to stdio lost; ...`, `--diag=json` gives one warning record (`what` "Debugger", `extra` the client); each run printed `after` and exited 0, and `detach` printed nothing.
 - Trade-off, by design (`76973889`, `f14d7427`): `mErrorStdOut` defaults to true in both builds (`source/script.cpp:327`; only an invalid `/ErrorStdOut` encoding clears it, `source/error.cpp:222`), so `DebuggerErrorsToStdErr()` holds in every normal run and neither debugger prompt appears in any build. A GUI `AutoHotkey64.exe` session (an IDE, or Explorer, with no visible stderr) whose debugger is missing or dies now continues silently without the "Continue running the script without the debugger?" choice, and the old Retry workflow is gone; use `/StdErrFile` to see the notice. To restore the GUI prompt, narrow `DebuggerErrorsToStdErr()` to `g_DebugStdio || g_script.mHeadless`.
@@ -590,7 +617,7 @@ skipped, as on any non-tag run) and are marked [x] below with how they were veri
 - [ ] `DebuggerJsonEscape` and the hand-built record in `ReportContinuingWithoutDebugger` (`source/Debugger.cpp:2487`, `:2506`) duplicate `error.cpp`'s `EscapeJsonText` (`source/error.cpp:238`) and its schema-2 diagnostic format, as `coverage.cpp`'s `AppendJsonString` and `ReportWriteFailure` do; the copies can drift if the schema changes (every field matches today). Fix: one shared warning-record helper in `error.cpp`.
 - [ ] `tests/test_debugger_fatal.py`'s guard only looks for the two notice strings in the engine file; the `SocketTransport::Connect` break has no unique string, so a build that kept the strings but reverted the break would pass the guard, open the Abort/Retry/Ignore box and be killed at the 20-s deadline. The suite also has no no-flags refused case and no `/Debug=stdio` EOF case (both checked by hand), and `tests/run_console_gate.py:48` turns a skip into a failure only when `CI` is `true` in any case, so `CI=1` still allows the skip (GitHub Actions sets `true`).
 - [x] FIXED 2026-10-09 (roadmap C3): the uncaught-exception `Script::ShowError` overload (`source/error.cpp:1775`) passed `TokenToString(t)` (Extra, else Message) to `GetLine` instead of `file`, so the report and `--diag=json` named the throw line, not `Error.Line` (created on line 3, thrown on line 6: reported as 6, `OnError` sees 3; fork-only, from lexikos' linecontext commit `d8217d1a`), and `t` was uninitialized when the thrown object had own `File` and nonzero `Line` but neither `Message` nor `Extra`, so `throw {File: A_LineFile, Line: 1}` on any line but the first exited 0xC0000409 with no report. `ShowError` now calls `GetLine(file, line_no, aLine)` directly (its own duplicate file-index loop is gone; `GetLine` keeps the throw site when the file or line is not loaded). Verified: `tests/test_runtime_regressions.py` `test_uncaught_*` (3 tests; the first two fail on the before engine `d9fd14ac`); probes for a missing file, a line past the end, no `File`, a dynamic `File` getter that throws, `throw 42` and `throw "text"` all exit 10 with the throw line. `updates.md` §23.
-- [x] FIXED 2026-10-09 (`6690ba29`, `m1/diag-buffer`): headless error reports truncated silently: the text report was cut at `DIAG_JSON_BUF_SIZE`-1 = 87298 chars, mid-message and without `Specifically:`, source or stack, and `--diag=json` capped `message`/`extra` at 16384 chars each. `FormatDiagJson` (`source/error.cpp`) now builds the record on a `std::wstring`, the text report goes through `FormatStdErrText` (a heap buffer sized from the message and Extra), and the `/StdErrFile` tee no longer `_alloca`s the converted record; `DIAG_JSON_BUF_SIZE` is gone. The `stack` field keeps `Error.Stack`'s `SCRIPT_STACK_BUF_SIZE` cap (2048 chars, `... N more`). Verified: five new `tests/test_runtime_regressions.py` cases (300 KB message, 100 KB Extra, 120-deep stack, text report, `/StdErrFile` mirror) fail on `d9fd14ac` and pass after; 40 short-record BEFORE/AFTER cases (runtime, parse, `check`, `#Warn StdOut`, escapes, 50-deep stack, text and JSON) are byte-identical. Not changed: a 500-deep recursion still hits the C stack (`Function recursion limit exceeded.`, exit 11) at about 340 frames on this CMake build, which sets no linker stack reserve.
+- [x] FIXED 2026-10-09 (`6690ba29`, `m1/diag-buffer`): headless error reports truncated silently: the text report was cut at `DIAG_JSON_BUF_SIZE`-1 = 87298 chars, mid-message and without `Specifically:`, source or stack, and `--diag=json` capped `message`/`extra` at 16384 chars each. `FormatDiagJson` (`source/error.cpp`) now builds the record on a `std::wstring`, the text report goes through `FormatStdErrText` (a heap buffer sized from the message and Extra), and the `/StdErrFile` tee no longer `_alloca`s the converted record; `DIAG_JSON_BUF_SIZE` is gone. The `stack` field keeps `Error.Stack`'s `SCRIPT_STACK_BUF_SIZE` cap (2048 chars, `... N more`). Verified: five new `tests/test_runtime_regressions.py` cases (300 KB message, 100 KB Extra, 120-deep stack, text report, `/StdErrFile` mirror) fail on `d9fd14ac` and pass after; 40 short-record BEFORE/AFTER cases (runtime, parse, `check`, `#Warn StdOut`, escapes, 50-deep stack, text and JSON) are byte-identical. Not changed: a 500-deep recursion still hits the C stack (`Function recursion limit exceeded.`, exit 11) at about 340 frames on this CMake build, which sets no linker stack reserve (links reserve 4 MB since 2026-12-21, and the limit is about 1,390 frames).
 - [x] FIXED 2026-11-16 (`cafc3c72`): the crash log wrote `Error.Stack` raw after `  Stack:` (unindented, CRLF). Each frame is now indented four spaces and ends in LF. Pinned by `tests/test_runtime_regressions.py` `test_crash_log_indents_stack_lines`.
 - [x] FIXED 2026-10-09 (roadmap Track C item 5): an `Eval` `SyntaxError` was built by hand (`source/console_eval.cpp`: own `Message`, `File` `_Eval`, `Line` 0, `Column` 0 only), so reading `What`, `Extra` or `Stack` threw `PropertyError`. `ConsoleEval::Evaluate` now rebuilds the parser's exception through `Line::CreateRuntimeException` with the `SyntaxError` prototype, so `Error.__New` fills `What` (`"Eval"`), `Extra` (the parser's token, e.g. `"+"` for `1 + + +`) and `Stack` as for any runtime error, then sets `File`, `Line` and `Column` to their documented values. Verified: `tests/test_eval.ahk` section I (fails `I.1 has What property` on the engine before the fix); `Check("1 +")` records and the REPL's `SyntaxError` output are unchanged.
 - [ ] An `Eval` assignment inside a function adds a local to it for good (`source/console_eval.cpp:28` parses in the caller's scope): a later call's `Eval("qq")` reports a *local* unset, and `Eval("gv := 5")` leaves global `gv` unchanged. Documented in `updates.md:107`-`120`; close as intended or change it.

@@ -6,7 +6,8 @@ Usage:
 
 DA records for the same file and line are summed across inputs, so a suite that
 runs one process per test (qa/run.ahk with AHK_QA_COVERAGE_DIR) merges with a
-single-process suite (tests/run.ahk). Paths are shown relative to --root
+single-process suite (tests/run.ahk). Overlapping globs count each input
+once and omit --out, so rerunning a merge is safe. Paths are shown relative to --root
 (default: the current directory) with forward slashes; --include/--exclude
 match against that relative form. Exit status is 1 when the total is below
 --min, 2 when no data matched.
@@ -19,23 +20,48 @@ import os
 import re
 import sys
 from collections import defaultdict
+from functools import cache
 from pathlib import Path
 
 
-def parse_lcov(path, root):
-    records = {}
-    current = None
-    with open(path, encoding="utf-8", errors="replace") as handle:
-        for raw in handle:
-            line = raw.strip()
-            if line.startswith("SF:"):
-                current = relative(line[3:], root)
-                records.setdefault(current, defaultdict(int))
-            elif line.startswith("DA:") and current is not None:
-                number, hits = line[3:].split(",")[:2]
-                records[current][int(number)] += int(hits)
-            elif line == "end_of_record":
-                current = None
+def inputs(patterns, output):
+    seen = {os.path.normcase(os.path.abspath(output))} if output else set()
+    for pattern in patterns:
+        for path in sorted(glob.glob(pattern, recursive=True)) or [pattern]:
+            key = os.path.normcase(os.path.abspath(path))
+            if key in seen:
+                continue
+            seen.add(key)
+            if not os.path.isfile(path):
+                print(f"lcov_summary: missing input {path}", file=sys.stderr)
+                continue
+            yield path
+
+
+def merge_lcov(paths, root, include, exclude):
+    records = defaultdict(lambda: defaultdict(int))
+
+    @cache
+    def bucket(source):
+        # Many children report the same harness. Resolve and filter it once,
+        # before parsing any line counts for files outside the requested set.
+        name = relative(source, root)
+        if (include and not include.search(name)) or (exclude and exclude.search(name)):
+            return None
+        return records[name]
+
+    for path in paths:
+        current = None
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for raw in handle:
+                line = raw.strip()
+                if line.startswith("SF:"):
+                    current = bucket(line[3:])
+                elif current is not None and line.startswith("DA:"):
+                    number, hits = line[3:].split(",", 2)[:2]
+                    current[int(number)] += int(hits)
+                elif line == "end_of_record":
+                    current = None
     return records
 
 
@@ -67,25 +93,9 @@ def main():
     args = parser.parse_args()
 
     root = Path(args.root).resolve()
-    files = []
-    for pattern in args.inputs:
-        matches = sorted(glob.glob(pattern, recursive=True))
-        files.extend(matches if matches else [pattern])
-
-    merged = {}
-    for path in files:
-        if not os.path.isfile(path):
-            print(f"lcov_summary: missing input {path}", file=sys.stderr)
-            continue
-        for name, lines in parse_lcov(path, root).items():
-            target = merged.setdefault(name, defaultdict(int))
-            for number, hits in lines.items():
-                target[number] += hits
-
     include = re.compile(args.include) if args.include else None
     exclude = re.compile(args.exclude) if args.exclude else None
-    selected = {name: lines for name, lines in merged.items()
-                if (not include or include.search(name)) and not (exclude and exclude.search(name))}
+    selected = merge_lcov(inputs(args.inputs, args.out), root, include, exclude)
     if not selected:
         print("lcov_summary: no coverage records matched", file=sys.stderr)
         return 2
@@ -119,12 +129,12 @@ def main():
 
     if args.out:
         with open(args.out, "w", encoding="utf-8", newline="\n") as handle:
-            for name in sorted(selected):
+            for name, found, hit in rows:
                 lines = selected[name]
                 handle.write(f"SF:{name}\n")
                 for number in sorted(lines):
                     handle.write(f"DA:{number},{lines[number]}\n")
-                handle.write(f"LF:{len(lines)}\nLH:{sum(1 for h in lines.values() if h)}\nend_of_record\n")
+                handle.write(f"LF:{found}\nLH:{hit}\nend_of_record\n")
 
     if args.badge:
         payload = {"schemaVersion": 1, "label": "coverage",

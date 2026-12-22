@@ -8,6 +8,11 @@
 ; source/script.cpp runs them all). What alpha.21 (c0ab7108)
 ; added is that a first reference to a module's name runs that
 ; module early, if it has not run yet.
+; Since alpha.41 the order is different: __Main runs first, an
+; #Import runs the imported module before the importing one
+; (unless marked *Lazy or *NoRun), and sub-modules nothing
+; imports run after __Main in order of definition. The order
+; described below is alpha.21-40's.
 ;   - Forward references work: #Import resolves a name
 ;     regardless of where the exporting module is declared.
 ;   - Import order no longer matters for name resolution.

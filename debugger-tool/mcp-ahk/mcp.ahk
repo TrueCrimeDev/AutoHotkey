@@ -119,8 +119,14 @@ class McpClient {
 ;  Tools (native AHK handlers; each returns a JSON string)
 ; =========================================================================
 
+_McpPath(value, field) {
+    if RegExMatch(value, "\x00")
+        throw ValueError("Argument " field " cannot contain NUL")
+    return value
+}
+
 Tool_AstOutline(args) {
-    tree := TSParse(FileRead(args["file"], "UTF-8") ?? "")  ; v2.1: FileRead on a zero-byte file returns unset
+    tree := TSParse(FileRead(_McpPath(args["file"], "file"), "UTF-8") ?? "")
     symbols := []
     _AstCollect(tree.Root, symbols)
     out := Map()
@@ -164,7 +170,7 @@ _AstName(node) {
 Tool_GetSourceContext(args) {
     line   := args.Has("line")   ? Integer(args["line"])   : 1
     radius := args.Has("radius") ? Integer(args["radius"]) : 5
-    lines := StrSplit(FileRead(args["file"], "UTF-8") ?? "", "`n", "`r")
+    lines := StrSplit(FileRead(_McpPath(args["file"], "file"), "UTF-8") ?? "", "`n", "`r")
     total := lines.Length
     startL := Max(1, line - radius), endL := Min(total, line + radius)
 
@@ -189,19 +195,66 @@ Tool_GetSourceContext(args) {
 
 ; Name(Params) { or Name(Params) => Expr, where Params may nest parentheses (default
 ; values such as x := F()) and hold quoted strings; matches source/mcp_server.cpp MatchFuncDecl.
-_FuncDeclRe() => "^([A-Za-z_]\w*)\s*(\((?:[^()`"']++|`"(?:[^`"``]|``.)*+`"|'(?:[^'``]|``.)*+'|(?2))*\))\s*(?:\{\s*$|=>)"
+_FuncDeclRe() => "i)^(?:static\s+)?([A-Za-z_]\w*)\s*(\((?:[^()`"']++|`"(?:[^`"``]|``.)*+`"|'(?:[^'``]|``.)*+'|(?2))*\))\s*(?:\{\s*$|=>)"
+
+class McpSourceScanner {
+    inComment := false
+    inText := false
+
+    CodeLine(line) {
+        local text := Trim(line)
+        if this.inText {
+            if SubStr(text, 1, 1) = ")"
+                this.inText := false
+            return ""
+        }
+        if SubStr(text, 1, 2) = "/*"
+            this.inComment := true
+        if this.inComment {
+            if SubStr(text, 1, 2) != "*/" {
+                this.inComment := SubStr(text, -2) != "*/"
+                return ""
+            }
+            this.inComment := false
+            text := Trim(SubStr(text, 3))
+        }
+        if SubStr(text, 1, 1) = ";"
+            return ""
+        if InStr(text, ";")
+            text := RegExReplace(text, "(?:\x60.|`"(?:[^`"\x60]++|\x60.)*+`"|'(?:[^'\x60]++|\x60.)*+')(*SKIP)(*F)|[ \t];.*$")
+        if RegExMatch(text, "^\((?!:)[^()]*$") {
+            this.inText := true
+            return ""
+        }
+        return text
+    }
+
+    MatchHotkey(text, &name) {
+        local match, pos, key := "(?:[\w\x80-\x{FFFF}]+|\S)"
+        if RegExMatch(text, "i)^(:[a-z0-9?* \t-]*:(?:\x60.|[^\x60])+?)::", &match) {
+            name := match[1]
+            return true
+        }
+        pos := InStr(text, "::", true, 2)
+        if !pos || pos > 256
+            return false
+        name := SubStr(text, 1, pos - 1)
+        return RegExMatch(StrReplace(name, "``;", ";"), "i)^[<>*~$!^+#]*" key "(?: +& +~?" key ")?(?:[ \t]+up)?$")
+    }
+}
 
 Tool_SourceOutline(args) {
-    lines := StrSplit(FileRead(args["file"], "UTF-8") ?? "", "`n", "`r")
+    local scanner := McpSourceScanner()
+    lines := StrSplit(FileRead(_McpPath(args["file"], "file"), "UTF-8") ?? "", "`n", "`r")
     syms := []
     for idx, ln in lines {
-        kind := "", nm := "", t := Trim(ln)
+        kind := "", nm := "", t := scanner.CodeLine(ln)
         if (RegExMatch(t, "i)^class\s+([A-Za-z_]\w*)", &m))
             kind := "class", nm := m[1]
         else if (RegExMatch(t, _FuncDeclRe(), &m) && !_IsKeyword(m[1]))
             kind := "function", nm := m[1]
-        else if (RegExMatch(t, "^(\S.*?)::", &m))
-            kind := "hotkey", nm := m[1]
+        else if scanner.MatchHotkey(t, &nm)
+            kind := "hotkey"
         else if (RegExMatch(t, "^([A-Za-z_]\w*):\s*$", &m) && !_IsKeyword(m[1]))
             kind := "label", nm := m[1]
         if (kind != "") {
@@ -216,7 +269,8 @@ Tool_SourceOutline(args) {
 }
 
 Tool_WorkspaceSymbols(args) {
-    root  := args.Has("root")  ? args["root"]  : A_WorkingDir
+    local scanner
+    root  := args.Has("root")  ? _McpPath(args["root"], "root") : A_WorkingDir
     query := args.Has("query") ? args["query"] : ""
     maxN  := args.Has("max_results") ? Integer(args["max_results"]) : 200
     results := [], truncated := false
@@ -230,12 +284,13 @@ Tool_WorkspaceSymbols(args) {
         try content := FileRead(path, "UTF-8") ?? ""
         catch
             continue
+        scanner := McpSourceScanner()
         for idx, ln in StrSplit(content, "`n", "`r") {
             if (results.Length >= maxN) {
                 truncated := true
                 break
             }
-            kind := "", nm := "", t := Trim(ln)
+            kind := "", nm := "", t := scanner.CodeLine(ln)
             if (RegExMatch(t, "i)^class\s+([A-Za-z_]\w*)", &m))
                 kind := "class", nm := m[1]
             else if (RegExMatch(t, _FuncDeclRe(), &m) && !_IsKeyword(m[1]))

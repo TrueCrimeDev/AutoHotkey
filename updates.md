@@ -1,6 +1,6 @@
 # Updates — Fork Changes Reference
 
-This document covers everything added on top of upstream AutoHotkey `v2.1-alpha.40` in this fork. Use it as the entry point for "what's new and how do I use it."
+This document covers everything added on top of upstream AutoHotkey `v2.1-alpha.41` in this fork. Use it as the entry point for "what's new and how do I use it."
 
 ## Overview at a glance
 
@@ -24,7 +24,7 @@ This document covers everything added on top of upstream AutoHotkey `v2.1-alpha.
 | Interactive / pipe-driven REPL | `repl` subcommand (see §16) | n/a — explicit mode |
 | Debugger connection notices | `Debugger error: ...` line or JSON warning instead of a modal prompt (see §22) | Always on |
 
-Everything else inherited from upstream `v2.1-alpha.40` works as documented upstream (implicit `export` for names defined inside a `#Module`, tail-call unset propagation, maybe-operator short-circuit, default-unset returns in v2.1 mode, etc.). The per-release notes are in `docs/alpha/`; `v2.1-alpha.38.md` covers the latest merge (2026-11-12: open structures, `Struct.At(buffer)` and addresses below 65536, `ObjGetDataPtr` returning unset, three module fixes); `v2.1-alpha.37.md` covers `unset` as a null DllCall pointer, `Struct.__New(fieldValues*)`, `IsSet(a.b)` and `Struct.At(ptr)`; `v2.1-alpha.36.md` includes the fork's fix to `ObjCreateWithDataPtr` on native classes. `examples/Alpha31_Example.ahk` remains the runnable showcase of the alpha.31 changes.
+Everything else inherited from upstream `v2.1-alpha.41` works as documented upstream (implicit `export` for names defined inside a `#Module`, tail-call unset propagation, maybe-operator short-circuit, default-unset returns in v2.1 mode, etc.). The per-release notes are in `docs/alpha/`; `v2.1-alpha.38.md` covers the latest merge (2026-11-12: open structures, `Struct.At(buffer)` and addresses below 65536, `ObjGetDataPtr` returning unset, three module fixes); `v2.1-alpha.37.md` covers `unset` as a null DllCall pointer, `Struct.__New(fieldValues*)`, `IsSet(a.b)` and `Struct.At(ptr)`; `v2.1-alpha.36.md` includes the fork's fix to `ObjCreateWithDataPtr` on native classes. `examples/Alpha31_Example.ahk` remains the runnable showcase of the alpha.31 changes.
 
 ---
 
@@ -353,7 +353,7 @@ Append-only, UTF-8, plain text. Each event has a `[YYYY-MM-DD HH:MM:SS] [TAG] ke
 ### Example log
 
 ```
-[2026-05-13 21:35:14] [START] pid=12345 ahk=2.1-alpha.40+Console script=C:\Users\me\app.ahk cmdline="bin\AutoHotkey64Console.exe /CrashLog=C:\logs\ahk.log app.ahk"
+[2026-05-13 21:35:14] [START] pid=12345 ahk=2.1-alpha.41+Console script=C:\Users\me\app.ahk cmdline="bin\AutoHotkey64Console.exe /CrashLog=C:\logs\ahk.log app.ahk"
 [2026-05-13 21:43:22] [ERROR] pid=12345 type=MethodError mode=Return
   Message: This value of type "String" has no method named "DoStuff".
   File: C:\Users\me\Lib\Clip.ahk
@@ -435,25 +435,27 @@ Interaction with `OnExit` script callbacks: the console handler runs on a separa
 
 ## 7. Exit code reference (combined)
 
-Existing exit-code taxonomy is preserved unchanged from the fork's prior behaviour. The new code is `130` for external signals.
+Existing exit-code taxonomy is preserved unchanged from the fork's prior behaviour. The added codes are `130` for external signals and `124` for `/Timeout`.
 
 | Code | Meaning | Crash log `reason=` |
 |---|---|---|
 | `0` | Success | `Normal` |
-| `1`–`9`, `15`–`63`, `65`–`129`, `131`–`255` | `ExitApp(n)` with non-reserved n | `ExitApp(n)` |
+| `1`–`9`, `15`–`63`, `65`–`123`, `125`–`129`, `131`–`255` | `ExitApp(n)` with non-reserved n | `ExitApp(n)` |
 | `10` | Uncaught script-level exception | `Error` |
 | `11` | Internal/critical error OR SEH fault | `Critical` or `Fatal` |
 | `12` | Parse / load failure | `Parse` |
 | `13` | `check` subcommand failed | `Check` |
 | `14` | `test` subcommand failed | `Test` |
 | `64` | CLI usage error | `Usage` |
+| `124` | Stopped by `/Timeout` | `Timeout` |
 | `130` | Ctrl+C / Ctrl+Break / console close / logoff / shutdown | `ExternalSignal` |
 
 Under `test`, a script that runs to its end exits `0` and prints `TEST PASS`.
-An uncaught error still exits `10` and a parse error `12`; `14` comes from an
-explicit `ExitApp(14)` (the `tests/Test.ahk` framework's failure exit), a
-persistent script, or an execution failure. Other `ExitApp(n)` codes pass
-through. `--capabilities` lists these codes under `exitCodes`.
+When `Exit(n)` ends a non-persistent script, the verdict follows the returned
+code `n`. Only zero passes. `ExitApp(n)` passes the code through without a verdict.
+An uncaught error exits `10`, a parse error exits `12`, and a persistent script
+or execution failure exits `14`. Using `/validate` or `/iLib` with `run`, `test`,
+`repl`, or `mcp` returns usage error `64` before dispatch.
 
 ---
 
@@ -467,6 +469,9 @@ All flags in this list are fork-only additions. Existing AHK flags (`/ErrorStdOu
 | `/CrashLog=<path>` (or `--crashlog=<path>`) | Enable structured crash logging to `<path>`. Off by default. |
 | `/StdErrFile=<path>` (or `--stderrfile=<path>`) | Duplicate all stderr writes to `<path>`. Off by default. |
 | `/Coverage=<path>` (or `--coverage=<path>`) | Write an LCOV line-coverage report for every loaded script file to `<path>` at exit (§17). Off by default. |
+| `/Strict` (or `--strict`) | With `check`: exit `13` if anything was warned about (§30). |
+| `/Timeout=<seconds>` (or `--timeout=<seconds>`) | With `run` or `test`: stop the script after this long and exit `124` (§30). |
+| `-e <code>` | Run code instead of a script file; repeat it to add lines (§30). |
 | `/Trace=json` (or `--trace=json`) | Like `/Trace`, but one JSON event per executed statement (§20). `/Trace=text` is the default text form. |
 | `--headless`, `--diag[=text\|json]`, `--check`, `--test` | Git Bash spellings of `/Headless`, `/Diag`, `/Check` and `/Test` (Git Bash turns a leading `/` into a path). `/Debug`, `/ErrorStdOut` and `/include` have no `--` form: double the slash there (`//Debug`). |
 
@@ -579,6 +584,10 @@ cmake -S . -B build_msvc_x64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DAHK_OUTPUT_DI
 cmake --build build_msvc_x64 --target AutoHotkey64Console AutoHotkey64 --parallel 6
 python tests/run_console_gate.py out/msvc/x64/AutoHotkey64Console.exe
 ```
+
+Add `-DAHK_LTO=ON` to the configure command for the whole-program optimization
+that CI uses for published engines. It is off by default because it adds
+several seconds to every link.
 
 Win32 uses an x86 developer prompt, its own build and output directories, and
 the targets `AutoHotkey32Console` and `AutoHotkey32`. `/Zc:preprocessor`
@@ -882,7 +891,7 @@ prints a per-file table, writes a merged tracefile, and emits a shields.io
 endpoint JSON badge:
 
 ```bat
-python tools\lcov_summary.py "coverage/**/*.lcov" --include "^Lib/" --out coverage\merged.lcov --badge coverage\badge.json
+python tools\lcov_summary.py "coverage/**/*.lcov" --include "^tests/" --out coverage\merged.lcov --badge coverage\badge.json
 ```
 
 `qa/run.ahk` launches one process per test; set `AHK_QA_COVERAGE_DIR=<dir>`
@@ -1006,7 +1015,7 @@ stderr line that parses as a diagnostic:
 |---|---|---|
 | `check` | `file`, `cwd?`, `timeout_ms?` | `ok`, `exitCode` (0/13), `diagnostics[]`, `stdout`, `stderr` |
 | `run` | `file`, `args?[]`, `cwd?`, `timeout_ms?` | same plus `timedOut`; the process tree is killed at `timeout_ms` (default 30000, max 600000) |
-| `test` | as `run` | `exitCode` 0 pass, 10 uncaught error, 12 parse error, 14 for `ExitApp(14)`, a persistent script or an execution failure (§7) |
+| `test` | as `run` | `exitCode` preserves explicit script exit codes. Normal pass returns 0, uncaught error 10, parse error 12, persistent script or execution failure 14 (§7). |
 
 `diagnostics[]` items are the engine's schema-2 diagnostic objects (`type`,
 `message`, `file`, `line`, `column`, `stack`, …); for an uncaught error,
@@ -1269,3 +1278,141 @@ Upstream answers `eval` with error 4 (unimplemented command). Tests:
   ran the script), and it prints one notice, not two.
 - **Crash log**: each `Error.Stack` line is indented under `  Stack:` and ends
   in LF; the stack was written raw, unindented and CRLF-terminated.
+
+## 28. Engine speed, stack size and build changes (2026-12-21)
+
+Behaviour is unchanged unless noted. Times are against the alpha.41 merge build
+on one machine; `tools/bench_runtime.ahk` repeats the JSON and pipe cases.
+
+| Case | Time saved |
+|---|---|
+| `JSON.Validate` on numbers | 64-82% |
+| `JSON.Parse` | 11% (floats) to 42% (integers) |
+| Building a long string with `.=` or `x := x . y` | 55-60% |
+| `RegExMatch` with the same pattern in a loop | 31-36% |
+| `ProcessPipe.ReadLine` of one 32 MB line | 70% |
+
+- **Recursion**: CMake builds reserve the 4 MB stack that the Visual Studio
+  project always had. A script function can call itself about 1,390 deep, up
+  from 340. A regex that recurses too deeply raises an `Error` whose `Extra` is
+  `-21` instead of ending the process with exit code 11, and it can match about
+  3.5 times as much text before that.
+- **Regular expressions** are JIT-compiled the second time a pattern is used.
+  JIT code has a 32 KB stack; a match that needs more runs in the interpreter,
+  so the second use of a pattern accepts whatever the first did. Patterns with
+  callouts are never compiled. `qa/tests/test_regex_jit.ahk` pins this.
+- **Memory**: a variable built up with `.=` may hold up to twice the memory its
+  text needs (1.5 times above 16 MB). Assigning it to another variable copies
+  only the text.
+- **Native MCP `workspace_symbols`** skips `.git`, `node_modules`, `CMakeFiles`
+  and `__pycache__`.
+- **`--version`** adds `-dirty` as soon as a tracked file differs from the
+  commit. The revision used to be read only when CMake configured, so an engine
+  built from edited but unstaged source named a clean commit.
+- **Test runners** work in parallel: `tests/run_console_gate.py --jobs N`
+  (`AHK_GATE_JOBS`), `tools/check_all.py --jobs N` (`AHK_CHECK_JOBS`), and
+  `AHK_QA_JOBS` for `qa/run.ahk`. Set them to 1 to diagnose a failure.
+
+## 29. Console reliability (2026-12-11)
+
+- `test` preserves explicit `Exit(n)` codes and reports the corresponding verdict.
+  Parse-only switches combined with execution commands return usage error 64.
+- `/Trace` alone keeps dialogs interactive. Add `/Headless` to answer them automatically.
+- `Check` reports an embedded U+0000 at its source location before starting a child.
+  Long diagnostic fields retain the full text within the existing 8 MiB capture limit.
+- JSON object access rejects keys containing U+0000. The new `StrictNumberRange`
+  option rejects overflow and nonzero numbers rounded to zero. The default is unchanged.
+  After rejecting a well-formed top-level number, `JSON.ParseAt` advances to the next record.
+- `Print`, string formatting, debugger stdout and UTF-8 pipe messages preserve
+  embedded U+0000. MCP rejects U+0000 in process arguments, paths and working directories.
+- `ProcessPipe` polls can collect up to 1 MiB of queued data per stream. Buffered
+  line reads track consumed text and compact periodically. Waits still use short pump
+  intervals to service timeouts and messages.
+- Outlines recognize static methods and ignore hotkey syntax in comments and strings.
+  QA reports preserve multiline failures and source locations in console and JUnit output.
+- The version string and numeric Windows version both come from `AHK_VER_ALPHA` and its
+  siblings in `source/ahkversion.h`.
+  Record the actual build with `tools/describe_console.py` when comparing results.
+
+### Reproducing the pipe benchmark
+
+Run both commands for each executable, keeping the JSON and timing files together.
+The benchmark verifies total length and EOF. It measures buffered reads after the child
+exits, with three samples for each line count. Each line contains 100 ASCII characters and LF.
+
+```powershell
+$engine = 'bin\AutoHotkey64Console.exe'
+python tools\describe_console.py $engine engine.json
+& $engine /Headless tools\bench_process_pipe.ahk | Tee-Object timings.txt
+```
+
+## 30. `check` for many files, `--strict`, `--timeout` and `-e` (2026-12-21)
+
+### `check path...`
+
+`check` looked at its first argument only. `check good.ahk broken.ahk` printed
+`CHECK PASS` and returned 0, so a wildcard that Git Bash had expanded passed no
+matter what the other files held. It now checks everything it is given:
+
+```powershell
+ahk check src tests\run.ahk          # a folder is searched for .ahk files
+ahk check lib\*.ahk --diag=json      # options may follow the paths
+```
+
+- Folders are searched to any depth, except for dot-folders, `node_modules` and
+  junctions. A folder's own files come first, then its subfolders, in name order.
+- Each file gets an engine process of its own, up to 16 at a time. Diagnostics
+  keep the order of the files, on the streams a single check would use.
+- One verdict ends the output: `CHECK PASS (12 files)` or `CHECK FAIL (1 of 12)`,
+  or with `/Diag=json` `{"kind":"check","status":"fail","files":12,"failed":1}`.
+  A file named more than once counts once.
+- The exit code is 13 if any file fails. A folder or wildcard with no `.ahk`
+  files fails too, because passing would hide a mistyped path.
+- One existing file still reports exactly as before: `CHECK PASS`, no count.
+- An unknown option after the filename is a usage error (64); it used to be
+  ignored as a script argument.
+
+### `check --strict`
+
+A call to a function that does not exist is only a warning
+(`This global variable appears to never be assigned a value.`), so `check`
+passes it. With `--strict` any warning returns 13 and the verdict is
+`CHECK FAIL (warnings: 1)`. Warnings that the script turns off with `#Warn` do
+not count.
+
+### `run --timeout=SECONDS`, `test --timeout=SECONDS`
+
+Stops a script that hangs, wherever it is: in a loop, blocked in a `DllCall`,
+waiting for events, still reading its source from stdin, or in an `OnExit`
+callback. It reports the line that was running and exits 124, the code that
+`timeout(1)` uses:
+
+```text
+C:\repo\tests\hang.ahk (3) : ==> Timed out after 5 s.
+          1| F() {
+          2|     Loop
+        > 3|         Sleep(50)
+TEST FAIL (timed out)
+```
+
+`/Diag=json` gives one record of type `TimeoutError`. `/Coverage` and `/CrashLog`
+(`reason=Timeout`) are still written, and processes started with `ProcessPipe`
+end with the script. `OnExit` callbacks do not run.
+
+### `-e code`
+
+Runs code without a file. Repeat `-e` to add lines; the rest of the command line
+goes to `A_Args`:
+
+```powershell
+ahk -e "Print(A_Args[1])" hello
+ahk -e "#Requires AutoHotkey v2.1-alpha.40" -e "Print(JSON.Stringify({a: 1}))"
+```
+
+It works with `run`, `test`, `check` and `repl`, where it loads definitions for the
+session. The script is named `*`, as one read from stdin is, but stdin stays free
+for the script to read. Use single quotes inside the code: Windows PowerShell 5.1
+strips inner double quotes. This is not `--eval`, which enables the `Eval`
+function.
+
+Tests: `tests/test_console_check.py`.

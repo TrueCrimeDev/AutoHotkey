@@ -21,6 +21,7 @@ GNU General Public License for more details.
 #include "TextIO.h"
 #include "crashlog.h"
 #include "coverage.h"
+#include "console_check.h" // CheckPaths() for the `check` subcommand.
 #include "mcp_server.h" // McpServerMain() for the `mcp` subcommand.
 #include "ahkversion.h"
 #include <string>
@@ -41,6 +42,9 @@ int MainExecuteScript(bool aMsgSleep = true);
 #ifndef AUTOHOTKEYSC
 enum CliInfoMode { CLI_INFO_NONE, CLI_INFO_HELP, CLI_INFO_VERSION, CLI_INFO_CAPABILITIES, CLI_INFO_SUMMARY };
 static CliInfoMode sCliInfoMode = CLI_INFO_NONE;
+static std::vector<LPTSTR> sCheckPaths; // Every path given to the check command.
+static std::string sInlineCode; // Source from -e, one line for each time it was given.
+static DWORD sTimeoutMs = 0; // From /Timeout; 0 = none.
 
 static std::wstring CliJsonString(LPCTSTR text)
 {
@@ -87,7 +91,8 @@ static void PrintCliInfo()
 			L"       AutoHotkey --help | --version | --capabilities\n\n"
 			L"Commands (one per invocation):\n"
 			L"  run script.ahk    Run a script (the run keyword is optional).\n"
-			L"  check script.ahk  Validate syntax without executing (exit 0 or 13).\n"
+			L"  check path...     Validate syntax without executing (exit 0 or 13). A path is a file, a\n"
+			L"                    folder (every .ahk file under it) or a wildcard such as lib\\*.ahk.\n"
 			L"  test script.ahk   Run tests (0 pass, 14 test failure; engine errors retain their codes).\n"
 			L"  repl [script.ahk] Evaluate expressions from stdin; .help describes the session.\n"
 			L"  mcp               Serve MCP over stdin/stdout; no script is loaded.\n\n"
@@ -101,8 +106,12 @@ static void PrintCliInfo()
 			L"                               Diagnostic output format on stderr (default text).\n"
 			L"  /ErrorStdOut[=encoding]      Diagnostic text encoding: UTF-8, UTF-16, CPnnn or nnn.\n"
 			L"  /ErrorStdOut:color|nocolor   Force ANSI color on or off (nocolor also: none, off).\n"
+			L"  /Strict, --strict            With check: fail on warnings too (exit 13).\n"
+			L"  /Timeout=seconds, --timeout=seconds\n"
+			L"                               With run or test: stop the script after this long (exit 124).\n"
+			L"  -e code                      Run this code instead of a script file. Repeat it to add lines.\n"
 			L"  /Trace[=text|json], --trace[=text|json]\n"
-			L"                               Show executing statements on stderr (json: one event per line).\n"
+			L"                               Trace statements to stderr. Use /Headless to answer dialogs.\n"
 			L"  /Eval, --eval                Enable Eval() in a script.\n"
 			L"  /Debug[=host[:port]|stdio]   Connect to a DBGp debugger (default localhost:9000);\n"
 			L"                               stdio speaks DBGp over stdin/stdout.\n"
@@ -125,10 +134,12 @@ static void PrintCliInfo()
 			L"  /Test, --test     Same as test.\n"
 			L"  /validate         Load and parse only, then exit 0 (12 on a parse error); prints nothing.\n"
 			L"  /iLib file        Deprecated; same as /validate (file is ignored).\n\n"
-			L"All arguments after the script filename are passed unchanged in A_Args.\n"
+			L"Do not combine /validate or /iLib with run, test, repl or mcp.\n"
+			L"All arguments after the script filename or -e code are passed unchanged in A_Args.\n"
+			L"The check command runs nothing, so it reads them as options and more paths.\n"
 			L"Git Bash turns a leading / into a path: use the -- aliases or double the slash (//Debug).\n"
 			L"Exit codes: 0 success, 10 runtime, 11 critical, 12 parse, 13 check,\n"
-			L"            14 test, 64 command-line usage, 130 interrupted.";
+			L"            14 test, 64 command-line usage, 124 timeout, 130 interrupted.";
 	}
 	else if (sCliInfoMode == CLI_INFO_VERSION || sCliInfoMode == CLI_INFO_SUMMARY)
 	{
@@ -138,8 +149,9 @@ static void PrintCliInfo()
 		if (sCliInfoMode == CLI_INFO_SUMMARY)
 			out += L"\n\n  ahk script.ahk        Run a script\n"
 				L"  ahk run script.ahk    Run a script (same as above)\n"
-				L"  ahk check script.ahk  Check syntax without running\n"
+				L"  ahk check path...     Check syntax of files or folders without running\n"
 				L"  ahk test script.ahk   Execute a test script\n"
+				L"  ahk -e \"code\"         Run code from the command line\n"
 				L"  ahk repl              Open the interactive console; .exit to leave\n"
 				L"  ahk help              Show all commands and options (also -h or --help)";
 	}
@@ -152,16 +164,16 @@ static void PrintCliInfo()
 			+ L"},\"commands\":[\"run\",\"check\",\"test\",\"repl\",\"mcp\"],"
 			L"\"diagnostics\":{\"formats\":[\"text\",\"json\"],\"jsonSchema\":2},"
 			L"\"mcp\":{\"transport\":\"stdio\",\"protocolVersions\":[\"2025-06-18\",\"2024-11-05\"]},"
-			L"\"features\":{\"eval\":\"opt-in\",\"json\":true,\"check\":true,\"repl\":true,\"coverage\":true,\"inspect\":true,\"processPipe\":true,\"headlessDialogs\":true,\"dbgpEval\":true,\"traceFormats\":[\"text\",\"json\"]},"
-			L"\"exitCodes\":{\"success\":0,\"runtime\":10,\"critical\":11,\"parse\":12,\"check\":13,\"test\":14,\"usage\":64,\"interrupted\":130}}";
+			L"\"features\":{\"eval\":\"opt-in\",\"json\":true,\"check\":true,\"repl\":true,\"coverage\":true,\"inspect\":true,\"processPipe\":true,\"headlessDialogs\":true,\"strictNumberRange\":true,\"dbgpEval\":true,\"checkPaths\":true,\"checkStrict\":true,\"timeout\":true,\"inlineCode\":true,\"traceFormats\":[\"text\",\"json\"]},"
+			L"\"exitCodes\":{\"success\":0,\"runtime\":10,\"critical\":11,\"parse\":12,\"check\":13,\"test\":14,\"usage\":64,\"timeout\":124,\"interrupted\":130}}";
 	}
 	PrintWideLine(out.c_str(), (int)out.size());
 }
 #endif
 
 
-// Performs any initialization that should be done before LoadFromFile().
-void EarlyAppInit()
+// Core startup initialization that does not need the AHK Object/Class model.
+static void EarlyAppInitCore()
 {
 	// v1.1.22+: This is done unconditionally, on startup, so that any attempts to read a drive
 	// that has no media (and possibly other errors) won't cause the system to display an error
@@ -187,7 +199,13 @@ void EarlyAppInit()
 
 	// Initialize early since g is used in many places, including some at load-time.
 	global_init(*g);
-	
+}
+
+// Performs any initialization that should be done before LoadFromFile().
+void EarlyAppInit()
+{
+	EarlyAppInitCore();
+
 	// Initialize the object model here, prior to any use of Objects (or Array below).
 	// Doing this here rather than in a static initializer in script_object.cpp avoids
 	// issues of static initialization order.  At this point all static members such as
@@ -195,6 +213,20 @@ void EarlyAppInit()
 	// anyway, but in debug mode the arrays using cast_into_voidp() are not).
 	Object::CreateRootPrototypes();
 }
+
+
+#ifndef AUTOHOTKEYSC
+static DWORD WINAPI TimeoutThread(LPVOID)
+{
+	Sleep(sTimeoutMs);
+	g_script.ReportTimeout(sTimeoutMs / 1000.0);
+	CrashLog::LogExit(AHK_EXIT_TIMEOUT, _T("Timeout"));
+	Coverage::Flush(true);
+	// The script's thread is still busy, so OnExit callbacks and destructors cannot run.
+	TerminateProcess(GetCurrentProcess(), AHK_EXIT_TIMEOUT);
+	return 0;
+}
+#endif
 
 
 int WINAPI _tWinMain (HINSTANCE hInstance, HINSTANCE hPrevInstance, LPTSTR lpCmdLine, int nCmdShow)
@@ -209,7 +241,7 @@ int WINAPI _tWinMain (HINSTANCE hInstance, HINSTANCE hPrevInstance, LPTSTR lpCmd
 	// Install console handler so Ctrl+C / close / shutdown writes [EXIT] code=130.
 	CrashLog::InstallConsoleHandler();
 
-	EarlyAppInit();
+	EarlyAppInitCore();
 	#ifdef AHK_CONSOLE_ENTRYPOINT
 	// A console launch reports load/runtime errors in the terminal too.
 	g_script.SetErrorStdOut(nullptr);
@@ -227,6 +259,20 @@ int WINAPI _tWinMain (HINSTANCE hInstance, HINSTANCE hPrevInstance, LPTSTR lpCmd
 	}
 	if (g_script.mMcpMode)
 		return McpServerMain(); // Stdio JSON-RPC loop; never loads a script, opens no windows.
+	if (CheckNeedsChildren(sCheckPaths))
+	{
+		int exit_code = CheckPaths(sCheckPaths);
+		if (exit_code)
+			CrashLog::LogExitWithCode(exit_code);
+		return exit_code;
+	}
+	if (sTimeoutMs)
+	{
+		if (HANDLE thread = CreateThread(nullptr, 0, TimeoutThread, nullptr, 0, nullptr))
+			CloseHandle(thread);
+		else
+			return AHK_EXIT_CRITICAL_ERROR; // Rather than run without the limit.
+	}
 #endif
 
 	g_script.ReplPrepare();
@@ -242,6 +288,16 @@ int WINAPI _tWinMain (HINSTANCE hInstance, HINSTANCE hPrevInstance, LPTSTR lpCmd
 #ifndef AUTOHOTKEYSC
 		if (g_script.mCheckMode)
 		{
+			if (g_script.mCheckStrict && g_script.mWarningCount)
+			{
+				TCHAR verdict[80];
+				int length = sntprintf(verdict, _countof(verdict), g_script.mDiagJson
+					? _T("{\"kind\":\"check\",\"status\":\"fail\",\"warnings\":%d}\n") : _T("CHECK FAIL (warnings: %d)\n")
+					, g_script.mWarningCount);
+				g_script.PrintErrorStdOut(verdict, length, _T("*"));
+				CrashLog::LogExitWithCode(AHK_EXIT_VALIDATE_ERROR);
+				return AHK_EXIT_VALIDATE_ERROR;
+			}
 			if (g_script.mDiagJson)
 				g_script.PrintErrorStdOut(_T("{\"kind\":\"check\",\"status\":\"pass\"}\n"), 0, _T("*"));
 			else
@@ -285,7 +341,8 @@ ResultType ParseCmdLineArgs(LPTSTR &script_filespec)
 	// Any special flags (e.g. /force and /restart) must appear prior to the script filespec.
 	// The script filespec (if present) must be the first non-backslash arg.
 	// All args that appear after the filespec are considered to be parameters for the script
-	// and will be stored in A_Args.
+	// and will be stored in A_Args.  The check command runs no script, so there they are more
+	// switches and filespecs.
 	int i;
 	bool command_seen = false;
 	bool run_command = false;
@@ -359,7 +416,16 @@ ResultType ParseCmdLineArgs(LPTSTR &script_filespec)
 			sCliInfoMode = CLI_INFO_CAPABILITIES;
 		else if (!_tcscmp(param, _T("--")))
 		{
-			if (++i >= __argc)
+			++i;
+			if (g_script.mCheckMode)
+			{
+				sCheckPaths.insert(sCheckPaths.end(), __targv + i, __targv + __argc);
+				i = __argc;
+				break;
+			}
+			if (!sInlineCode.empty())
+				break; // The script is known, so the rest are its arguments.
+			if (i >= __argc)
 				return CliUsageError(_T("Expected a script filename after --."));
 			script_filespec = __targv[i++];
 			break;
@@ -380,7 +446,8 @@ ResultType ParseCmdLineArgs(LPTSTR &script_filespec)
 				return CliUsageError(_T("Invalid /Trace format; expected text or json."));
 			g_script.mTrace = true;
 			g_script.mTraceJson = format && !_tcsicmp(format, _T("json"));
-			g_script.SetHeadless();
+			if (!g_script.mErrorStdOut)
+				g_script.SetErrorStdOut(nullptr);
 			// An inherited pipe/file is already a usable destination. Attaching a
 			// console here would replace it and hide trace output from test runners.
 			HANDLE trace_stderr = GetStdHandle(STD_ERROR_HANDLE);
@@ -412,6 +479,23 @@ ResultType ParseCmdLineArgs(LPTSTR &script_filespec)
 			g_script.mCheckMode = true;
 			g_script.mValidateThenExit = true;
 			g_script.SetHeadless();
+		}
+		else if (!_tcsicmp(param, _T("/Strict")) || !_tcsicmp(param, _T("--strict")))
+			g_script.mCheckStrict = true;
+		else if (!_tcsnicmp(param, _T("/Timeout="), 9) || !_tcsnicmp(param, _T("--timeout="), 10))
+		{
+			LPTSTR value = _tcschr(param, '=') + 1, end;
+			double seconds = _tcstod(value, &end);
+			if (end == value || *end || !(seconds > 0 && seconds <= 2000000)) // Also rejects NaN.
+				return CliUsageError(_T("/Timeout requires a number of seconds greater than 0."));
+			sTimeoutMs = seconds < 0.001 ? 1 : (DWORD)(seconds * 1000);
+		}
+		else if (!_tcsicmp(param, _T("-e")))
+		{
+			if (++i >= __argc)
+				return CliUsageError(_T("Expected code after -e."));
+			sInlineCode += CStringUTF8FromWChar(__targv[i]);
+			sInlineCode += '\n';
 		}
 		else if (!_tcsicmp(param, _T("/Test")) || !_tcsicmp(param, _T("--test")))
 		{
@@ -523,6 +607,15 @@ ResultType ParseCmdLineArgs(LPTSTR &script_filespec)
 #ifndef AUTOHOTKEYSC
 			if (param[0] == '-' || (param[0] == '/' && !_tcschr(param + 1, '/') && !_tcschr(param + 1, '\\')))
 				return CliUsageError(_T("Unknown option:"), param);
+			if (g_script.mCheckMode)
+			{
+				// Nothing runs, so the rest cannot be meant for the script.  Ignoring them would
+				// report a pass for files that were never checked.
+				sCheckPaths.push_back(param);
+				continue;
+			}
+			if (!sInlineCode.empty())
+				break; // The script is known, so this is its first argument.
 			script_filespec = param;  // The first unrecognized switch must be the script filespec, by design.
 			++i; // Omit this from the "args" array.
 #endif
@@ -537,21 +630,48 @@ ResultType ParseCmdLineArgs(LPTSTR &script_filespec)
 	#endif
 	if (sCliInfoMode != CLI_INFO_NONE)
 		return OK;
+	if (!sCheckPaths.empty())
+	{
+		if (!sInlineCode.empty())
+			return CliUsageError(_T("Check either code given by -e or files, not both."));
+		for (LPTSTR path : sCheckPaths)
+			if (!*path)
+				return CliUsageError(_T("The script filename must not be empty."));
+			else if (!_tcscmp(path, _T("*")) && sCheckPaths.size() > 1)
+				return CliUsageError(_T("Check stdin (*) on its own, without other files."));
+		script_filespec = sCheckPaths[0];
+	}
+	if (!sInlineCode.empty())
+	{
+		script_filespec = _T("*");
+		g_script.mInlineCode = sInlineCode.c_str();
+	}
 	if (script_filespec && !*script_filespec)
 		return CliUsageError(_T("The script filename must not be empty."));
 	if ((int)run_command + (int)g_script.mCheckMode + (int)g_script.mTestMode + (int)g_script.mReplMode + (int)g_script.mMcpMode > 1)
 		return CliUsageError(_T("Choose only one command: run, check, test, repl or mcp."));
+	if (g_script.mValidateThenExit && (run_command || g_script.mTestMode || g_script.mReplMode || g_script.mMcpMode))
+		return CliUsageError(_T("Cannot combine /validate or /iLib with run, test, repl or mcp."));
+	if (g_script.mCheckStrict && !g_script.mCheckMode)
+		return CliUsageError(_T("/Strict applies only to the check command."));
+	if (sTimeoutMs && (g_script.mCheckMode || g_script.mReplMode || g_script.mMcpMode))
+		return CliUsageError(_T("/Timeout applies only to the run and test commands."));
 	if ((run_command || g_script.mCheckMode || g_script.mTestMode) && !script_filespec)
 		return CliUsageError(_T("The run, check and test commands require a script filename. Use repl for an interactive console."));
 	if (g_script.mMcpMode && script_filespec)
 		return CliUsageError(_T("The mcp command does not accept a script filename."));
+	if (g_script.mMcpMode || CheckNeedsChildren(sCheckPaths))
+		return OK; // Neither loads a script in this process or instantiates AHK objects.
 	if (g_script.mReplMode && !script_filespec)
 		script_filespec = _T("*REPL"); // Synthetic in-memory script; see LoadIncludedFile().
 	#ifdef AHK_CONSOLE_ENTRYPOINT
-	if (!script_filespec && !g_script.mMcpMode)
+	if (!script_filespec)
 		return CliUsageError(_T("Expected a script filename or command."));
 	#endif
 #endif
+
+	// Initialize the object model now that we know we will load a script.
+	Object::CreateRootPrototypes();
 
 	// Pass any remaining args to the script via the A_Args array.
 	auto args = Array::FromArgV(__targv + i, __argc - i);
@@ -695,15 +815,18 @@ int MainExecuteScript(bool aMsgSleep)
 			}
 			else
 			{
+				int code = g_script.mHasPendingExitCode ? g_script.mPendingExitCode : AHK_EXIT_OK;
+				if (exec_result == FAIL && code == AHK_EXIT_OK)
+					code = AHK_EXIT_TEST_FAILURE;
 				if (g_script.mDiagJson)
-					g_script.PrintErrorStdOut(exec_result == FAIL
+					g_script.PrintErrorStdOut(code != AHK_EXIT_OK
 						? _T("{\"kind\":\"test\",\"status\":\"fail\"}\n")
 						: _T("{\"kind\":\"test\",\"status\":\"pass\"}\n"), 0, _T("*"));
 				else
-					g_script.PrintErrorStdOut(exec_result == FAIL
+					g_script.PrintErrorStdOut(code != AHK_EXIT_OK
 						? _T("TEST FAIL\n")
 						: _T("TEST PASS\n"), 0, _T("*"));
-				g_script.mPendingExitCode = exec_result == FAIL ? AHK_EXIT_TEST_FAILURE : AHK_EXIT_OK;
+				g_script.mPendingExitCode = code;
 				g_script.mHasPendingExitCode = true;
 				g_script.ExitApp(exec_result == FAIL ? EXIT_ERROR : EXIT_EXIT);
 			}

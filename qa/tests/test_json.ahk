@@ -285,25 +285,7 @@ Assert.truthy(vb.Pos > 0 && vb.Line >= 1 && vb.Col >= 1, "json.validate.position
 Assert.falsy(JSON.Validate('{"a":').Valid, "json.validate.truncated")
 Assert.falsy(JSON.Validate('[1,2,]').Valid, "json.validate.trailingcomma.strict")
 Assert.truthy(JSON.Validate('[1,2,]', {AllowTrailingCommas:true}).Valid, "json.validate.trailingcomma.opt")
-; Validate must agree with Parse on the whole JSONTestSuite corpus, or one has
-; drifted from the other. This is the guard that lets them share one grammar.
-vChecked := 0, vDisagree := 0
-Loop Files, A_ScriptDir "\..\fixtures\jsonsuite\*.json" {
-    k := SubStr(A_LoopFileName, 1, 1)
-    if (k = "i")
-        continue
-    txt := ""
-    try txt := FileRead(A_LoopFileFullPath, "UTF-8")
-    pOk := true
-    try JSON.Parse(txt)
-    catch
-        pOk := false
-    if (pOk != (JSON.Validate(txt).Valid ? true : false))
-        vDisagree++
-    vChecked++
-}
-Assert.eq(vDisagree, 0, "json.validate.agrees.with.parse")
-Assert.truthy(vChecked >= 283, "json.validate.corpus.covered")
+; test_jsonsuite.ahk compares Validate and Parse while reading the corpus.
 
 ; ---- Buffer parse: raw bytes, BOM-sniffed, invalid encoding is an error -----
 MkUtf8Buf(str) {

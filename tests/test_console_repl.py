@@ -56,6 +56,32 @@ class ReplTests(unittest.TestCase):
         self.assertEqual(rows[0]["value"], "0" * 4999 + "1")
         self.assertEqual(rows[1]["value"], "a\0b")
 
+    def test_print_preserves_embedded_nuls_and_utf8_suffixes(self):
+        source = ('Print("left" Chr(0) "右")\n'
+                  'Print("[{}]", Chr(0) "é" Chr(0))\n'
+                  'Print("pre" Chr(0) "{:c}post", 0)\n'
+                  'Print("{}", Format("{:020000}", 0) Chr(0) "end")\n')
+        expected = "left\0右\n[\0é\0]\npre\0\0post\n" + "0" * 20000 + "\0end\n"
+        with tempfile.TemporaryDirectory(prefix="ahk-print-") as folder:
+            script = Path(folder, "print.ahk")
+            script.write_text(source, encoding="utf-8")
+            child = subprocess.run([str(ENGINE), "/Headless", str(script)], capture_output=True,
+                                   timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self.assertEqual(child.returncode, 0, child.stderr)
+            self.assertEqual(child.stdout, expected.encode("utf-8"))
+        session = self.run_repl(source)
+        self.assertEqual(len(self.records(session)), 4)
+        self.assertEqual(session.stderr, expected.encode("utf-8"))
+
+    def test_counted_format_fields_honor_case_width_and_precision(self):
+        rows = self.records(self.run_repl(
+            'Format("{1:6.3s}|{1:-5U}|{1:L}", "a" Chr(0) "Bc")\n'
+            'Format("a" Chr(0) "{}" Chr(0) "{}", 1, 2)\n'
+            'Format("{:05d}|{:5s}|{:.2f}", 42, "ok", 1.5)\n'))
+        self.assertEqual([r["value"] for r in rows],
+                         ["   a\0B|A\0BC |a\0bc", "a\x001\x002",
+                          "00042|   ok|1.50"])
+
     def test_unicode_escaping_roundtrips(self):
         rows = self.records(self.run_repl('"héllo 日本語 😀" Chr(1) Chr(10)\n'))
         self.assertEqual(rows[0]["value"], "héllo 日本語 😀\x01\n")
