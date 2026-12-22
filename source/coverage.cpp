@@ -3,7 +3,8 @@
 #include "script.h"
 #include "script_module.h"
 #include "globaldata.h"
-#include <map>
+#include <algorithm>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -12,12 +13,22 @@ bool g_CoverageEnabled = false;
 namespace
 {
 	LPTSTR s_path = nullptr;
-	// s_hits[file_index][line_number] = execution count.  Grown on demand, so an
-	// unexecuted file costs nothing and a file costs 4 bytes per line at most.
-	std::vector<std::vector<UINT>> s_hits;
+	// Only the script thread increments counters. A shutdown handler can read
+	// them concurrently, so use relaxed loads and stores without a locked RMW.
+	// Resizing a bucket still holds s_lock, excluding shutdown readers.
+	struct HitCount
+	{
+		std::atomic<UINT> value{0};
+		HitCount() = default;
+		HitCount(const HitCount &other) : value(other.Get()) {}
+		UINT Get() const { return value.load(std::memory_order_relaxed); }
+		void Increment() { value.store(Get() + 1, std::memory_order_relaxed); }
+	};
+
+	std::vector<std::vector<HitCount>> s_hits;
 	SRWLOCK s_lock = SRWLOCK_INIT;
 	bool s_prepared = false;
-	std::vector<std::map<UINT, UINT>> s_lines;
+	std::vector<std::vector<UINT>> s_lines;
 	std::vector<std::wstring> s_files;
 
 	struct CoverageLock
@@ -60,18 +71,31 @@ namespace
 		if (s_prepared)
 			return;
 		s_lines.resize(Line::sSourceFileCount);
+		s_files.reserve(Line::sSourceFileCount);
 		for (int f = 0; f < Line::sSourceFileCount; ++f)
 			s_files.emplace_back(Line::sSourceFile[f]);
-		auto found = [](Line *aFirst) {
+		auto found = [&](Line *aFirst) {
 			for (Line *line = aFirst; line; line = line->mNextLine)
 				if (line->mLineNumber && !IsStructuralLine(line) && line->mFileIndex < s_lines.size())
-					s_lines[line->mFileIndex][line->mLineNumber] = 0;
+					s_lines[line->mFileIndex].push_back(line->mLineNumber);
 		};
 		for (auto mod = g_script.FirstModule(); mod; mod = mod->mNext)
 			found(mod->mFirstLine);
 		// Preparsing unlinks each function body from its module's line list.
 		for (int i = 0; i < g_script.Funcs().mCount; ++i)
 			found(g_script.Funcs().mItem[i]->mJumpToLine);
+		// Function bodies can arrive out of order and several statements can
+		// share a source line. Sort once for every subsequent LCOV snapshot.
+		s_hits.resize(s_lines.size());
+		for (size_t f = 0; f < s_lines.size(); ++f)
+		{
+			auto &lines = s_lines[f];
+			if (lines.empty())
+				continue;
+			std::sort(lines.begin(), lines.end());
+			lines.erase(std::unique(lines.begin(), lines.end()), lines.end());
+			s_hits[f].resize((size_t)lines.back() + 1);
+		}
 		s_prepared = true;
 	}
 
@@ -219,6 +243,18 @@ void Coverage::Hit(WORD aFileIndex, UINT aLineNumber)
 {
 	if (!aLineNumber)
 		return;
+	// Fast path: once source lines are prepared and the slot already exists,
+	// the script thread is the sole writer and no vector reallocation occurs,
+	// so incrementing does not need s_lock.
+	if (s_prepared && aFileIndex < s_hits.size())
+	{
+		auto &file = s_hits[aFileIndex];
+		if (aLineNumber < file.size())
+		{
+			file[aLineNumber].Increment();
+			return;
+		}
+	}
 	CoverageLock lock;
 	PrepareSourceLines();
 	if (aFileIndex >= s_hits.size())
@@ -227,9 +263,9 @@ void Coverage::Hit(WORD aFileIndex, UINT aLineNumber)
 	if (aLineNumber >= file.size())
 	{
 		size_t grown = file.size() * 2;
-		file.resize(grown > aLineNumber ? grown : (size_t)aLineNumber + 1, 0);
+		file.resize(grown > aLineNumber ? grown : (size_t)aLineNumber + 1);
 	}
-	++file[aLineNumber];
+	file[aLineNumber].Increment();
 }
 
 void Coverage::HitLine(Line *aLine)
@@ -257,21 +293,19 @@ void Coverage::Flush(bool aBestEffort)
 	char num[64];
 	for (size_t f = 0; f < s_lines.size(); ++f)
 	{
-		auto &lines = s_lines[f];
+		const auto &lines = s_lines[f];
 		if (lines.empty())
 			continue;
 		UINT hit_lines = 0;
 		out += "SF:";
 		AppendUtf8(out, s_files[f].c_str());
 		out += '\n';
-		for (auto &entry : lines)
+		for (UINT line : lines)
 		{
-			UINT hits = 0;
-			if (f < s_hits.size() && entry.first < s_hits[f].size())
-				hits = s_hits[f][entry.first];
+			UINT hits = s_hits[f][line].Get();
 			if (hits)
 				++hit_lines;
-			_snprintf_s(num, sizeof(num), _TRUNCATE, "DA:%u,%u\n", entry.first, hits);
+			_snprintf_s(num, sizeof(num), _TRUNCATE, "DA:%u,%u\n", line, hits);
 			out += num;
 		}
 		_snprintf_s(num, sizeof(num), _TRUNCATE, "LF:%u\nLH:%u\nend_of_record\n",

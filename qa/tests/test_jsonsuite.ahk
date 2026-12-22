@@ -55,6 +55,7 @@ Loop Files, A_ScriptDir "\..\fixtures\jsonsuite\*.json" {
     kind := SubStr(name, 1, 1)
     counts[kind] := counts.Get(kind, 0) + 1
     ok := Parses(text)
+    Assert.eq(JSON.Validate(text).Valid, ok, "json.validate.agrees.with.parse." name)
 
     if (name = "y_object_escaped_null_in_key.json") {
         Assert.falsy(ok, "jsonsuite.unsupported.nul.key")

@@ -1118,19 +1118,46 @@ wstring JoinPath(const wstring &dir, LPCWSTR name)
 	return p;
 }
 
+bool EndsWithAhkCi(LPCWSTR name)
+{
+	size_t len = wcslen(name);
+	return len >= 4 && !_wcsicmp(name + len - 4, L".ahk");
+}
+
+bool ShouldSkipWsDir(LPCWSTR name)
+{
+	return !wcscmp(name, L".") || !wcscmp(name, L"..")
+		|| !_wcsicmp(name, L".git") || !_wcsicmp(name, L"node_modules")
+		|| !_wcsicmp(name, L"CMakeFiles") || !_wcsicmp(name, L"__pycache__");
+}
+
 // Loop Files "R" order: matching files in a folder first, then its subfolders.
 void WsScanDir(WsScan &scan, const wstring &dir, int depth)
 {
 	if (depth > 64 || scan.truncated)
 		return;
 	WIN32_FIND_DATAW fd;
-	HANDLE h = FindFirstFileW(JoinPath(dir, L"*.ahk").c_str(), &fd);
-	if (h != INVALID_HANDLE_VALUE)
+	HANDLE h = FindFirstFileExW(JoinPath(dir, L"*").c_str(), FindExInfoBasic, &fd,
+		FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+	if (h == INVALID_HANDLE_VALUE)
+		return;
+	std::vector<wstring> subdirs;
 	{
 		std::unique_ptr<void, decltype(&FindClose)> find_owner(h, FindClose);
 		do
 		{
 			if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+			{
+				// Junctions/symlinks can form cycles a depth guard cannot bound
+				// (branching cycles explode combinatorially) — never follow them.
+				if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+					continue;
+				if (ShouldSkipWsDir(fd.cFileName))
+					continue;
+				subdirs.emplace_back(fd.cFileName);
+				continue;
+			}
+			if (!EndsWithAhkCi(fd.cFileName))
 				continue;
 			if (scan.count >= scan.max_n)
 			{
@@ -1142,22 +1169,11 @@ void WsScanDir(WsScan &scan, const wstring &dir, int depth)
 	}
 	if (scan.truncated)
 		return;
-	h = FindFirstFileW(JoinPath(dir, L"*").c_str(), &fd);
-	if (h != INVALID_HANDLE_VALUE)
+	for (const wstring &sub : subdirs)
 	{
-		std::unique_ptr<void, decltype(&FindClose)> find_owner(h, FindClose);
-		do
-		{
-			if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
-				continue;
-			// Junctions/symlinks can form cycles a depth guard cannot bound
-			// (branching cycles explode combinatorially) — never follow them.
-			if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
-				continue;
-			if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L".."))
-				continue;
-			WsScanDir(scan, JoinPath(dir, fd.cFileName), depth + 1);
-		} while (!scan.truncated && FindNextFileW(h, &fd));
+		WsScanDir(scan, JoinPath(dir, sub.c_str()), depth + 1);
+		if (scan.truncated)
+			return;
 	}
 }
 

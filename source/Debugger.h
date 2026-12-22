@@ -78,7 +78,7 @@ extern CStringA g_DebuggerHost;
 extern CStringA g_DebuggerPort;
 extern bool g_DebugStdio; // True when /Debug=stdio is used.
 
-extern LPCTSTR g_AutoExecuteThreadDesc;
+extern const TCHAR g_AutoExecuteThreadDesc[];
 
 
 enum BreakpointTypeType {BT_Line, BT_Call, BT_Return, BT_Exception, BT_Conditional, BT_Watch};

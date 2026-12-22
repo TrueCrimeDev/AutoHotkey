@@ -10482,15 +10482,16 @@ void Line::FreeDerefBufIfLarge()
 
 
 // Maintain a circular queue of the lines most recently executed:
-#define LOG_LINE(line) \
+#define LOG_LINE_TICK(line, tick) \
 { \
 	sLog[sLogNext] = line; \
-	sLogTick[sLogNext++] = GetTickCount(); \
+	sLogTick[sLogNext++] = tick; \
 	if (sLogNext >= LINE_LOG_SIZE) \
 		sLogNext = 0; \
 	if (g_script.mTrace) \
 		(line)->TraceExecution(); \
 }
+#define LOG_LINE(line) LOG_LINE_TICK(line, GetTickCount())
 
 
 // Writes aText as a quoted JSON string into aBuf (capacity aCap), truncating
@@ -10682,7 +10683,10 @@ ResultType Line::ExecUntil(ExecUntilMode aMode, ResultToken *aResultToken, Line 
 		// At this point, a pause may have been triggered either by the above MsgSleep()
 		// or due to the action of a command (e.g. Pause, or perhaps tray menu "pause" was selected during Sleep):
 		if (g.IsPaused)
+		{
 			MsgWaitUnpause();
+			tick_now = GetTickCount();
+		}
 
 		// Do these only after the above has had its opportunity to spend a significant amount
 		// of time doing what it needed to do.  i.e. do these immediately before the line will actually
@@ -10690,7 +10694,7 @@ ResultType Line::ExecUntil(ExecUntilMode aMode, ResultToken *aResultToken, Line 
         g_script.mCurrLine = line;  // Simplifies error reporting when we get deep into function calls.
 
 		if (g.ListLinesIsEnabled)
-			LOG_LINE(line)
+			LOG_LINE_TICK(line, tick_now)
 
 		if (g_CoverageEnabled)
 			Coverage::HitLine(line);

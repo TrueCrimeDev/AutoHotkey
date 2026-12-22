@@ -63,6 +63,30 @@ Assert.falsy(keyVerdict.Valid, "json.key.nul.validate")
 Assert.eq(keyVerdict.Code, "UnsupportedKey", "json.key.nul.validate.code")
 Assert.eq(JSON.Stringify(JSON.Parse('"a\u0000b"')), '"a\u0000b"', "json.string.nul.still.supported")
 
+; Reusing decoding storage must not change earlier values or keys, including
+; keys that span a nested parse and strings with embedded zeroes.
+record := '{"longer-key":"alpha","k":{"inner":"b\u0000c","":"\t"},"":"end","a":["x","","last"]}'
+for options in [{}, {Container:"Map"}] {
+    parsed := JSON.Parse(record, options)
+    Assert.eq(parsed["longer-key"], "alpha", "json.storage.previous." A_Index)
+    Assert.eq(JSON.Stringify(parsed["k"]["inner"]), '"b\u0000c"', "json.storage.nul." A_Index)
+    Assert.eq(parsed["k"][""], Chr(9), "json.storage.empty.key." A_Index)
+    Assert.eq(parsed[""], "end", "json.storage.outer.key." A_Index)
+    Assert.eq(JSON.Stringify(parsed["a"]), '["x","","last"]', "json.storage.array." A_Index)
+}
+
+; Validation checks the same number grammar and length limit without needing
+; a numeric value. Only integers outside the signed 64-bit range become floats.
+nums := '[-0,999999999999999999,9223372036854775807,-9223372036854775808,9223372036854775808,-9223372036854775809,10000000000000000000,1.0,3e0]'
+Assert.truthy(JSON.Validate(nums).Valid, "json.numbers.valid")
+for i, value in JSON.Parse(nums)
+    Assert.eq(Type(value), i <= 4 ? "Integer" : "Float", "json.numbers.type." i)
+limit := StrReplace(Format("{:0399}", 0), "0", "9")
+Assert.truthy(JSON.Validate(limit).Valid, "json.numbers.limit")
+Assert.eq(Type(JSON.Parse(limit)), "Float", "json.numbers.limit.parse")
+Assert.eq(JSON.Validate(limit "9").Code, "BadNumber", "json.numbers.over.limit")
+Assert.throws(() => JSON.Parse(limit "9"), "json.numbers.over.limit.parse", "BadNumber")
+
 ; A scanner failure while consuming trailing comments is still a parse error.
 for badComment in ['[] /*', '[] /*unfinished', '[] /* ok */ /*', '[] /*`n'] {
     Assert.throws(() => JSON.Parse(badComment, {AllowComments:true}), "json.comment.parse." A_Index, "UnexpectedEnd")

@@ -160,8 +160,8 @@ static void PrintCliInfo()
 #endif
 
 
-// Performs any initialization that should be done before LoadFromFile().
-void EarlyAppInit()
+// Core startup initialization that does not need the AHK Object/Class model.
+static void EarlyAppInitCore()
 {
 	// v1.1.22+: This is done unconditionally, on startup, so that any attempts to read a drive
 	// that has no media (and possibly other errors) won't cause the system to display an error
@@ -187,7 +187,13 @@ void EarlyAppInit()
 
 	// Initialize early since g is used in many places, including some at load-time.
 	global_init(*g);
-	
+}
+
+// Performs any initialization that should be done before LoadFromFile().
+void EarlyAppInit()
+{
+	EarlyAppInitCore();
+
 	// Initialize the object model here, prior to any use of Objects (or Array below).
 	// Doing this here rather than in a static initializer in script_object.cpp avoids
 	// issues of static initialization order.  At this point all static members such as
@@ -209,7 +215,7 @@ int WINAPI _tWinMain (HINSTANCE hInstance, HINSTANCE hPrevInstance, LPTSTR lpCmd
 	// Install console handler so Ctrl+C / close / shutdown writes [EXIT] code=130.
 	CrashLog::InstallConsoleHandler();
 
-	EarlyAppInit();
+	EarlyAppInitCore();
 	#ifdef AHK_CONSOLE_ENTRYPOINT
 	// A console launch reports load/runtime errors in the terminal too.
 	g_script.SetErrorStdOut(nullptr);
@@ -545,13 +551,18 @@ ResultType ParseCmdLineArgs(LPTSTR &script_filespec)
 		return CliUsageError(_T("The run, check and test commands require a script filename. Use repl for an interactive console."));
 	if (g_script.mMcpMode && script_filespec)
 		return CliUsageError(_T("The mcp command does not accept a script filename."));
+	if (g_script.mMcpMode)
+		return OK; // Native MCP never loads a script or instantiates AHK objects.
 	if (g_script.mReplMode && !script_filespec)
 		script_filespec = _T("*REPL"); // Synthetic in-memory script; see LoadIncludedFile().
 	#ifdef AHK_CONSOLE_ENTRYPOINT
-	if (!script_filespec && !g_script.mMcpMode)
+	if (!script_filespec)
 		return CliUsageError(_T("Expected a script filename or command."));
 	#endif
 #endif
+
+	// Initialize the object model now that we know we will load a script.
+	Object::CreateRootPrototypes();
 
 	// Pass any remaining args to the script via the A_Args array.
 	auto args = Array::FromArgV(__targv + i, __argc - i);

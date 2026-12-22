@@ -1054,24 +1054,90 @@ ResultType Var::Append(LPTSTR aStr, VarSizeType aLength)
 		return mAliasFor->Append(aStr, aLength);
 	if (AppendIfRoom(aStr, aLength))
 		return OK;
-	// Since above didn't return, we need to allocate space and postpone freeing our current value
-	// until after it is copied into the new buffer.  The following relies on AppendIfRoom() always
-	// succeeding if there is room and the var has non-zero length; otherwise AssignString() would
-	// null-terminate the old contents at position 0 and the result would be incorrect.
-	LPTSTR old_contents = mCharContents; // Caller has ensured UpdateContents() was called if necessary.
+	if (IsObject())
+		return AssignString(aStr, aLength);
+
+	// AppendIfRoom() has already called Length() when aLength != 0, updating
+	// mCharContents if this var previously held an unflushed binary number.
+	LPTSTR old_contents = mCharContents;
 	VarSizeType old_length = _CharLength();
+	VarSizeType new_length = old_length + aLength;
+	if (new_length < old_length || new_length > (VARSIZE_MAX / sizeof(TCHAR)) - 1)
+		return MemoryError();
+	size_t needed_bytes = ((size_t)new_length + 1) * sizeof(TCHAR);
 	VarSizeType old_capacity = (mHowAllocated == ALLOC_MALLOC) ? mByteCapacity : 0;
-	if (old_capacity)
-		mByteCapacity = 0; // Prevent the call below from freeing it.
-	if (!AssignString(NULL, _CharLength() + aLength))
+
+	// Keep small non-malloc variables on SimpleHeap via AssignString().
+	if (!old_capacity && needed_bytes <= _TSIZE(MAX_ALLOC_SIMPLE))
 	{
-		mByteCapacity = old_capacity; // Restore this since the contents are being left as is.
-		return FAIL;
+		if (!AssignString(NULL, new_length))
+			return FAIL;
+		if (old_length)
+			tmemcpy(mCharContents, old_contents, old_length);
+		tmemcpy(mCharContents + old_length, aStr, aLength);
+		mCharContents[new_length] = '\0';
+		return OK;
 	}
-	tmemcpy(mCharContents, old_contents, old_length);
-	tmemcpy(mCharContents + old_length, aStr, aLength + 1);
+
+	// Grow geometrically when appending so repeated `.=` stays amortized O(1)
+	// instead of degenerating into O(N^2) linear increments.
+	size_t target_bytes = needed_bytes;
+	if (target_bytes < _TSIZE(MAX_PATH))
+		target_bytes = _TSIZE(MAX_PATH);
 	if (old_capacity)
-		free(old_contents);
+	{
+		// Double up to 16 MiB, then grow by 1.5x to balance speed and peak memory.
+		size_t grow_step = old_capacity >= (16u << 20) ? (old_capacity >> 1) : old_capacity;
+		size_t grown = (old_capacity <= VARSIZE_MAX - grow_step) ? (old_capacity + grow_step) : VARSIZE_MAX;
+		grown &= ~(sizeof(TCHAR) - 1);
+		if (grown > target_bytes)
+			target_bytes = grown;
+
+		// Preserve self-append offset (e.g. s .= s) in case realloc() moves the block.
+		UINT_PTR a_addr = (UINT_PTR)aStr;
+		UINT_PTR old_begin = (UINT_PTR)old_contents;
+		UINT_PTR old_end = (UINT_PTR)(old_contents + old_length + 1);
+		bool overlaps = (a_addr >= old_begin && a_addr < old_end);
+		size_t overlap_offset = overlaps ? (size_t)(aStr - old_contents) : 0;
+
+		char *new_mem = (char *)realloc(mByteContents, target_bytes);
+		if (!new_mem && target_bytes > needed_bytes)
+		{
+			target_bytes = needed_bytes;
+			new_mem = (char *)realloc(mByteContents, target_bytes);
+		}
+		if (!new_mem)
+			return MemoryError();
+
+		mByteContents = new_mem;
+		mByteCapacity = (VarSizeType)target_bytes;
+		if (overlaps)
+			aStr = mCharContents + overlap_offset;
+		tmemmove(mCharContents + old_length, aStr, aLength);
+		mCharContents[new_length] = '\0';
+		mByteLength = new_length * sizeof(TCHAR);
+		mAttrib &= ~VAR_ATTRIB_OFTEN_REMOVED;
+		return OK;
+	}
+
+	// Transitioning from ALLOC_NONE or ALLOC_SIMPLE into ALLOC_MALLOC.
+	char *new_mem = (char *)malloc(target_bytes);
+	if (!new_mem && target_bytes > needed_bytes)
+	{
+		target_bytes = needed_bytes;
+		new_mem = (char *)malloc(target_bytes);
+	}
+	if (!new_mem)
+		return MemoryError();
+	if (old_length)
+		tmemcpy((LPTSTR)new_mem, old_contents, old_length);
+	tmemcpy((LPTSTR)new_mem + old_length, aStr, aLength);
+	((LPTSTR)new_mem)[new_length] = '\0';
+	mHowAllocated = ALLOC_MALLOC;
+	mByteContents = new_mem;
+	mByteCapacity = (VarSizeType)target_bytes;
+	mByteLength = new_length * sizeof(TCHAR);
+	mAttrib &= ~VAR_ATTRIB_OFTEN_REMOVED;
 	return OK;
 }
 

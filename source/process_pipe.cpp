@@ -135,12 +135,17 @@ FResult ProcessPipe::Kill()
 
 bool ProcessPipe::LineReady()
 {
-	return mChild.Out().find(L'\n') != std::wstring::npos || mChild.OutEof();
+	// A long line may span many Pump() calls. Search only newly arrived text,
+	// including when a timeout interrupted a previous ReadLine().
+	const auto &out = mChild.Out();
+	size_t nl = out.find(L'\n', mLineEnd);
+	mLineEnd = nl == std::wstring::npos ? out.size() : nl;
+	return nl != std::wstring::npos || mChild.OutEof();
 }
 
 bool ProcessPipe::DataReady()
 {
-	return !mChild.Out().empty() || mChild.OutEof();
+	return mOutPos < mChild.Out().size() || mChild.OutEof();
 }
 
 bool ProcessPipe::Exited()
@@ -180,17 +185,34 @@ FResult ProcessPipe::WaitFor(optl<double> aTimeout, bool (ProcessPipe::*aDone)()
 
 FResult ProcessPipe::ReadLine(optl<double> aTimeout, StrRet &aRetVal)
 {
-	FResult fr = WaitFor(aTimeout, &ProcessPipe::LineReady);
-	if (fr != OK)
-		return fr;
+	if (!mChild.Started())
+		return FError(_T("The process was not started."));
+	DWORD timeout_ms;
+	if (!TimeoutMillis(aTimeout, timeout_ms))
+		return FR_E_ARG(0);
 	std::wstring &out = mChild.Out();
-	size_t nl = out.find(L'\n');
-	size_t take = nl == std::wstring::npos ? out.size() : nl;
-	size_t len = take;
-	if (len && out[len - 1] == L'\r')
+	if (!LineReady())
+	{
+		FResult fr = WaitFor(aTimeout, &ProcessPipe::LineReady);
+		if (fr != OK)
+			return fr;
+	}
+	size_t len = mLineEnd - mOutPos;
+	if (len && out[mOutPos + len - 1] == L'\r')
 		--len;
-	bool ok = aRetVal.Copy(out.c_str(), len);
-	out.erase(0, nl == std::wstring::npos ? take : take + 1);
+	bool ok = aRetVal.Copy(out.c_str() + mOutPos, len);
+	mOutPos = mLineEnd < out.size() ? mLineEnd + 1 : out.size();
+	if (mOutPos >= out.size())
+	{
+		out.clear();
+		mOutPos = 0;
+	}
+	else if (mOutPos >= 65536 && mOutPos * 2 >= out.size())
+	{
+		out.erase(0, mOutPos);
+		mOutPos = 0;
+	}
+	mLineEnd = mOutPos;
 	return ok ? OK : FR_E_OUTOFMEM;
 }
 
@@ -201,8 +223,9 @@ FResult ProcessPipe::Read(optl<double> aTimeout, StrRet &aRetVal)
 	if (fr != OK)
 		return fr;
 	std::wstring &out = mChild.Out();
-	bool ok = aRetVal.Copy(out.c_str(), out.size());
+	bool ok = aRetVal.Copy(out.c_str() + mOutPos, out.size() - mOutPos);
 	out.clear();
+	mOutPos = mLineEnd = 0;
 	return ok ? OK : FR_E_OUTOFMEM;
 }
 
@@ -233,6 +256,6 @@ FResult ProcessPipe::get_ExitCode(int &aRetVal)
 FResult ProcessPipe::get_AtEOF(BOOL &aRetVal)
 {
 	mChild.Pump();
-	aRetVal = mChild.OutEof() && mChild.Out().empty();
+	aRetVal = mChild.OutEof() && mOutPos >= mChild.Out().size();
 	return OK;
 }

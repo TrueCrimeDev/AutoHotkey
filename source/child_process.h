@@ -43,6 +43,8 @@ public:
 
 	// Polls the exit state; records the exit code once the process is gone.
 	bool HasExited();
+	// Waits up to aTimeoutMs for the child process handle to become signaled.
+	void WaitForExit(DWORD aTimeoutMs);
 	DWORD ExitCode() const { return mExitCode; }
 
 	// Kills the job even if the original process has already exited.

@@ -163,8 +163,8 @@ class FlatVector
 	}
 
 public:
-	FlatVector<T, index_t>() { data = &Empty; }
-	~FlatVector<T, index_t>() { Free(); }
+	FlatVector() { data = &Empty; }
+	~FlatVector() { Free(); }
 	
 	void Free()
 	{
@@ -359,8 +359,11 @@ protected:
 		size_t align;
 		size_t nested_object_size;
 		size_t item_count;
+		size_t item_size;
+		size_t item_nested_size;
 		TypedProperty *first_field, *last_field;
 		Object *pointed_class;
+		Object *item_pointed_proto;
 		Object *pointer_class;
 		Map *array_class_map;
 		UINT object_size;
@@ -791,6 +794,12 @@ private:
 	index_t ParamToZeroIndex(ExprTokenType &aParam);
 
 protected:
+	enum : decltype(mFlags)
+	{
+		// Set by subclasses (e.g. JsonArray) that need per-item storage hooks.
+		// Plain Array instances skip the virtual OnInsert/OnRemove/OnSet calls.
+		ArrayHasHooks = LastObjectFlag << 1
+	};
 	// Containers with per-item metadata must follow every storage mutation,
 	// including calls made through Array. Plain arrays need no extra work.
 	virtual ResultType OnInsert(index_t aIndex, index_t aCount) { return OK; }

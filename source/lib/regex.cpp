@@ -413,6 +413,7 @@ pcret *get_compiled_regex(LPCTSTR aRegEx, pcret_extra *&aExtra, int *aOptionsLen
 		pcret_extra *extra; // NULL unless a study() was done (and NULL even then if study() didn't find anything).
 		// int pcre_options; // Not currently needed in the cache since options are implicitly inside re_compiled.
 		int options_length; // Lexikos: See aOptionsLength comment at beginning of this function.
+		bool studied;       // Whether pcret_study (with JIT) has already been attempted for this entry.
 	};
 
 	#define PCRE_CACHE_SIZE 100 // Going too high would be counterproductive due to the slowness of linear search (and also the memory utilization of so many compiled RegEx's).
@@ -640,6 +641,7 @@ break_both:
 	this_entry.re_raw = _tcsdup(aRegEx); // _strdup() is very tiny and basically just calls _tcslen+malloc+_tcscpy.
 	this_entry.re_compiled = re_compiled;
 	this_entry.extra = aExtra;
+	this_entry.studied = do_study != 0;
 	// "this_entry.pcre_options" doesn't exist because it isn't currently needed in the cache.  This is
 	// because the RE's options are implicitly stored inside re_compiled.
 
@@ -659,6 +661,21 @@ break_both:
 	} // end of this_entry scope (closed before match_found/error labels for gcc goto-crosses-init rule).
 
 match_found: // RegEx was found in the cache at position sLastFound, so return the cached info back to the caller.
+	if (!sCache[sLastFound].studied)
+	{
+		// Auto-study/JIT on the second use of a cached pattern so repeated
+		// regexes get JIT speed without paying JIT compile cost on one-shots.
+		// Patterns with callouts are left to the interpreter: calling the script
+		// dominates their cost, and RegExExec() may have to run a match twice.
+		unsigned long info_options = 0;
+		pcret_fullinfo(sCache[sLastFound].re_compiled, NULL, PCRE_INFO_OPTIONS, &info_options);
+		if (!(info_options & PCRE_AUTO_CALLOUT) && !_tcsstr(aRegEx, _T("(?C")))
+		{
+			LPCSTR study_err;
+			sCache[sLastFound].extra = pcret_study(sCache[sLastFound].re_compiled, PCRE_STUDY_JIT_COMPILE, &study_err);
+		}
+		sCache[sLastFound].studied = true;
+	}
 	aExtra = sCache[sLastFound].extra;
 	if (aOptionsLength) // Lexikos: See aOptionsLength comment at beginning of this function.
 		*aOptionsLength = sCache[sLastFound].options_length; 
@@ -669,6 +686,24 @@ match_found: // RegEx was found in the cache at position sLastFound, so return t
 error: // Since NULL is returned here, caller should ignore the contents of the output parameters.
 	LeaveCriticalSection(&g_CriticalRegExCache);
 	return NULL; // Indicate failure.
+}
+
+
+
+// Execute a compiled pattern.  JIT code runs on a fixed 32 KB stack, which patterns such as
+// (a|b)*c exhaust on a shorter haystack than the interpreter can handle.  Let the interpreter
+// have those, so that a pattern doesn't start failing when its second use compiles it.
+static int RegExExec(const pcret *aRegEx, const pcret_extra *aExtra, LPCTSTR aHaystack, int aLength
+	, int aStartOffset, int aOptions, int *aOffset, int aOffsetCount)
+{
+	int result = pcret_exec(aRegEx, aExtra, aHaystack, aLength, aStartOffset, aOptions, aOffset, aOffsetCount);
+	if (result == PCRE_ERROR_JIT_STACKLIMIT) // Implies aExtra != NULL.
+	{
+		pcret_extra extra = *aExtra;
+		extra.flags &= ~PCRE_EXTRA_EXECUTABLE_JIT;
+		result = pcret_exec(aRegEx, &extra, aHaystack, aLength, aStartOffset, aOptions, aOffset, aOffsetCount);
+	}
+	return result;
 }
 
 
@@ -690,7 +725,7 @@ LPCTSTR RegExMatch(LPCTSTR aHaystack, LPCTSTR aNeedleRegEx)
 	int offset[RXM_INT_COUNT];
 
 	// Execute the regex.
-	int captured_pattern_count = pcret_exec(re, extra, aHaystack, (int)_tcslen(aHaystack), 0, 0, offset, RXM_INT_COUNT);
+	int captured_pattern_count = RegExExec(re, extra, aHaystack, (int)_tcslen(aHaystack), 0, 0, offset, RXM_INT_COUNT);
 	if (captured_pattern_count < 0) // PCRE_ERROR_NOMATCH or some kind of error.
 		return NULL;
 
@@ -781,7 +816,7 @@ FResult RegExSearch::Replace(ExprTokenType *aReplacement, int *aOutCount, optl<i
 	{
 		// Execute the expression to find the next match.
 		captured_pattern_count = (limit == 0) ? PCRE_ERROR_NOMATCH // Only when limit is exactly 0 are we done replacing.  All negative values are "replace all".
-			: pcret_exec(re, extra, haystack, haystack_length, starting_offset
+			: RegExExec(re, extra, haystack, haystack_length, starting_offset
 				, empty_string_is_not_a_match, offset, number_of_ints_in_offset);
 
 		if (captured_pattern_count == PCRE_ERROR_NOMATCH)
@@ -1204,8 +1239,11 @@ bool RegExSearch::Prepare(ExprTokenType &aHaystack, StrArg aNeedle, optl<int> aS
 	// The remaining setup is for callouts (?C) and (*MARK:NAME):
 	re_text = const_cast<LPTSTR>(aNeedle);
 	if (extra)
-	{	// S (study) option was specified, use existing pcre_extra struct.
-		extra->flags |= PCRE_EXTRA_CALLOUT_DATA | PCRE_EXTRA_MARK;	
+	{	// Copy the cached pcre_extra into per-call storage so callout_data and mark
+		// never mutate the shared cache entry across re-entrant callouts or threads.
+		extra_buf = *extra;
+		extra = &extra_buf;
+		extra->flags |= PCRE_EXTRA_CALLOUT_DATA | PCRE_EXTRA_MARK;
 	}
 	else
 	{	// Use caller-allocated pcre_extra struct to pass callout_data.
@@ -1215,6 +1253,8 @@ bool RegExSearch::Prepare(ExprTokenType &aHaystack, StrArg aNeedle, optl<int> aS
 	// extra->callout_data is used to pass callout_data to PCRE.
 	extra->callout_data = this;
 	// extra->mark is used by PCRE to return the NAME of a (*MARK:NAME), if encountered.
+	// Initialize mark explicitly because PCRE's JIT fast path does not write *extra->mark.
+	mark = nullptr;
 	extra->mark = UorA(wchar_t **, UCHAR **) &mark;
 
 	fresult = OK;
@@ -1238,7 +1278,7 @@ FResult RegExSearch::Match(IObject** aMatchObj, int &aFoundPos) const
 	auto offset = (int *)_alloca(number_of_ints_in_offset * sizeof(int)); // _alloca() boosts performance and seems safe because subpattern_count would usually have to be ridiculously high to cause a stack overflow.
 
 	// EXECUTE THE REGEX.
-	int captured_pattern_count = pcret_exec(re, extra, haystack, haystack_length
+	int captured_pattern_count = RegExExec(re, extra, haystack, haystack_length
 		, starting_offset, 0, offset, number_of_ints_in_offset);
 
 	// SET THE RETURN VALUE BASED ON THE RESULTS OF EXECUTING THE EXPRESSION.

@@ -8,6 +8,8 @@
 class ProcessPipe : public Object
 {
 	ChildProcess mChild;
+	size_t mOutPos = 0;
+	size_t mLineEnd = 0; // First newline or the end of the prefix already searched.
 
 	FResult WaitFor(optl<double> aTimeout, bool (ProcessPipe::*aDone)());
 	bool LineReady();
