@@ -29,13 +29,15 @@ if not exist %vswhere% (
 )
 
 :: Each match transfers control to vsdevcmd.bat (no "call"), so its environment
-:: stays in effect for the build command that follows.
+:: stays in effect for the build command that follows. The path has no wildcard
+:: because vswhere then lists the whole installation, which took 39 seconds of
+:: every MSVC job in CI.
 :: This should work for Visual Studio
-for /f "usebackq delims=" %%i in (`%vswhere% -latest -requires Microsoft.VisualStudio.Workload.NativeDesktop -find *\Tools\vsdevcmd.bat`) do "%%i" -arch=%AHK_VS_ARCH% -host_arch=amd64
+for /f "usebackq delims=" %%i in (`%vswhere% -latest -requires Microsoft.VisualStudio.Workload.NativeDesktop -find Common7\Tools\vsdevcmd.bat`) do "%%i" -arch=%AHK_VS_ARCH% -host_arch=amd64
 :: This should work with Visual Studio Build Tools
-for /f "usebackq delims=" %%i in (`%vswhere% -latest -products * -requires Microsoft.VisualStudio.Workload.VCTools -find *\Tools\vsdevcmd.bat`) do "%%i" -arch=%AHK_VS_ARCH% -host_arch=amd64
+for /f "usebackq delims=" %%i in (`%vswhere% -latest -products * -requires Microsoft.VisualStudio.Workload.VCTools -find Common7\Tools\vsdevcmd.bat`) do "%%i" -arch=%AHK_VS_ARCH% -host_arch=amd64
 :: As a last resort, try without specifying the required workload
-for /f "usebackq delims=" %%i in (`%vswhere% -latest -products * -find *\Tools\vsdevcmd.bat`) do "%%i" -arch=%AHK_VS_ARCH% -host_arch=amd64
+for /f "usebackq delims=" %%i in (`%vswhere% -latest -products * -find Common7\Tools\vsdevcmd.bat`) do "%%i" -arch=%AHK_VS_ARCH% -host_arch=amd64
 :: If we're still running, vsdevcmd wasn't executed
 echo Unable to locate build tools.
 exit /b 1
