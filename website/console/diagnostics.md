@@ -34,7 +34,7 @@ The uncaught runtime error is expected to exit `10`; `test` mode instead maps a 
 
 A record is always one complete line: `message` and `extra` carry the thrown `Message` and `Extra` whole, however long. `stack` follows `Error.Stack`, so past 2048 characters it ends in `... N more`.
 
-The successful `check` verdict is a separate record: `{"kind":"check","status":"pass"}`. Warnings are diagnostics too; distinguish severity from process success.
+The successful `check` verdict is a separate record: `{"kind":"check","status":"pass"}`. For several files the verdict counts them: `{"kind":"check","status":"fail","files":12,"failed":1}`. Warnings are diagnostics too; distinguish severity from process success.
 
 ## In ClautoHotkey
 

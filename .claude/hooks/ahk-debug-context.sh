@@ -206,10 +206,10 @@ cat <<EOF
 - Git Bash (the Bash tool): $cli check --diag=json file.ahk
   Git Bash rewrites a bare /Flag argument into a path (/Diag=json becomes C:/Program Files/Git/Diag=json, then "Script file not found"). Use the aliases --diag=json, --headless, --eval, --trace, --coverage=PATH, --crashlog=PATH, --stderrfile=PATH; /Debug, /ErrorStdOut and /include have none, so double the slash: //Debug, //ErrorStdOut, //include. Pass scripts as relative or C:/... paths.
 - PowerShell: $ps_check
-- Verbs: check (load only), test, run, repl, mcp; --version, --capabilities. check and test imply headless.
+- Verbs: check (load only), test, run, repl, mcp; --version, --capabilities. check and test imply headless. If --capabilities features list them: check takes several files, folders and wildcards, and --strict (checkPaths, checkStrict); run and test take --timeout=SECONDS (timeout); -e "code" runs code without a file (inlineCode). An engine without checkPaths checks only the first file and ignores the rest.
 EOF
 cat <<'EOF'
-- Exit codes: 0 ok, 10 runtime error, 11 critical, 12 parse/load, 13 check failed, 14 test failure, 64 usage, 130 interrupted (--capabilities is authoritative).
+- Exit codes: 0 ok, 10 runtime error, 11 critical, 12 parse/load, 13 check failed, 14 test failure, 64 usage, 124 timeout, 130 interrupted (--capabilities is authoritative).
 - check: 0 prints CHECK PASS. 13 is a syntax error, but also a missing script file ("Script file not found.", line 0) or a failed #DllLoad: read the message. Warnings print as "==> Warning:" on stderr with exit 0.
 - --diag=json: NDJSON, one flat object per line {kind,severity,type,code,message,extra,file,line,...} on stderr (#Warn ..., StdOut sends warnings to stdout); the pass marker {"kind":"check","status":"pass"} is on stdout. Read both streams.
 - test: 0 pass. An uncaught runtime error keeps 10 and a parse error 12; 14 comes only from ExitApp(14), a persistent script, or an exec failure.

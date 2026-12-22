@@ -423,7 +423,34 @@ static void RetrieveErrorStack(LPTSTR aBuf, int aBufSize, bool aIncludeStack)
 
 // One schema-2 diagnostic record (a single line ending in LF).  Built on a string that
 // grows with its fields, so a long message or Extra is never cut and the record is
-// always valid JSON.  The stack keeps Error.Stack's SCRIPT_STACK_BUF_SIZE cap.
+// always valid JSON.
+static std::wstring DiagJsonRecord(LPCTSTR aSeverity, LPCTSTR aType, int aCode, LPCTSTR aMessage, LPCTSTR aExtra
+	, LPCTSTR aWhat, LPCTSTR aFile, int aLine, int aColumn, LPCTSTR aSource, LPCTSTR aStack)
+{
+	TCHAR numbers[96];
+	std::wstring out = _T("{\"kind\":\"diagnostic\",\"format\":\"json\",\"schema\":2,\"severity\":\"");
+	out += aSeverity;
+	out += _T("\",\"type\":\"");
+	AppendJsonText(out, aType);
+	sntprintf(numbers, _countof(numbers), _T("\",\"code\":%d,\"message\":\""), aCode);
+	out += numbers;
+	AppendJsonText(out, aMessage);
+	out += _T("\",\"extra\":\"");
+	AppendJsonText(out, aExtra);
+	out += _T("\",\"what\":\"");
+	AppendJsonText(out, aWhat);
+	out += _T("\",\"file\":\"");
+	AppendJsonText(out, aFile);
+	sntprintf(numbers, _countof(numbers), _T("\",\"line\":%d,\"column\":%d,\"source\":\""), aLine, aColumn);
+	out += numbers;
+	AppendJsonText(out, aSource);
+	out += _T("\",\"stack\":\"");
+	AppendJsonText(out, aStack);
+	out += _T("\"}\n");
+	return out;
+}
+
+// The record for an error at a line.  The stack keeps Error.Stack's SCRIPT_STACK_BUF_SIZE cap.
 static std::wstring FormatDiagJson(LPCTSTR aErrorText, LPCTSTR aExtraInfo
 	, FileIndexType aFileIndex, LineNumberType aLineNumber, ResultType aErrorType, Line *aLine, bool aIncludeStack
 	, Object *aException = nullptr)
@@ -461,27 +488,8 @@ static std::wstring FormatDiagJson(LPCTSTR aErrorText, LPCTSTR aExtraInfo
 	else
 		code = AHK_EXIT_RUNTIME_ERROR;
 
-	TCHAR numbers[96];
-	std::wstring out = _T("{\"kind\":\"diagnostic\",\"format\":\"json\",\"schema\":2,\"severity\":\"");
-	out += DiagSeverity(aErrorType);
-	out += _T("\",\"type\":\"");
-	AppendJsonText(out, type_src ? type_src : _T("Error"));
-	sntprintf(numbers, _countof(numbers), _T("\",\"code\":%d,\"message\":\""), code);
-	out += numbers;
-	AppendJsonText(out, aErrorText);
-	out += _T("\",\"extra\":\"");
-	AppendJsonText(out, aExtraInfo);
-	out += _T("\",\"what\":\"");
-	AppendJsonText(out, what_src);
-	out += _T("\",\"file\":\"");
-	AppendJsonText(out, file_name);
-	sntprintf(numbers, _countof(numbers), _T("\",\"line\":%d,\"column\":%d,\"source\":\""), (int)aLineNumber, column);
-	out += numbers;
-	AppendJsonText(out, line_buf);
-	out += _T("\",\"stack\":\"");
-	AppendJsonText(out, stack_buf);
-	out += _T("\"}\n");
-	return out;
+	return DiagJsonRecord(DiagSeverity(aErrorType), type_src ? type_src : _T("Error"), code, aErrorText, aExtraInfo
+		, what_src, file_name, (int)aLineNumber, column, line_buf, stack_buf);
 }
 
 void Script::PrintErrorStdOut(LPCTSTR aErrorText, int aLength, LPCTSTR aFile)
@@ -1928,6 +1936,58 @@ bool Line::CatchThis(ExprTokenType &aThrown) // ACT_CATCH
 
 
 
+// Reports an error that belongs to a file rather than to a line of a loaded script.
+void Script::ReportFileError(LPCTSTR aFile, LPCTSTR aErrorText, int aExitCode)
+{
+	std::wstring text;
+	if (mDiagJson)
+		text = DiagJsonRecord(_T("error"), _T("Error"), aExitCode, aErrorText, _T(""), _T(""), aFile, 0, 0, _T(""), _T(""));
+	else
+	{
+		if (mErrorStdOutColor)
+			text = ANSI_RED;
+		text += aFile;
+		text += _T(" (0) : ==> ");
+		text += aErrorText;
+		text += _T("\n");
+		if (mErrorStdOutColor)
+			text += ANSI_RESET;
+	}
+	PrintErrorStdOut(text.c_str(), (int)text.size(), _T("**"));
+}
+
+
+// Reports where the script was when its time ran out.  This runs on the thread that enforces /Timeout
+// while the script's own thread may still be busy, so it reads only what lasts until the process ends:
+// the current line, its text and its file name.  The call stack is left out because it keeps changing.
+void Script::ReportTimeout(double aSeconds)
+{
+	TCHAR message[96];
+	Line *line = mIsReadyToExecute && g_nThreads ? mCurrLine : nullptr;
+	LPCTSTR state = line ? _T("") : mIsReadyToExecute ? _T(" while the script was waiting for events") : _T(" before the script started");
+	sntprintf(message, _countof(message), _T("Timed out after %g s%s."), aSeconds, state);
+	if (!line)
+		ReportFileError(mFileSpec, message, AHK_EXIT_TIMEOUT);
+	else
+	{
+		std::wstring text;
+		if (mDiagJson)
+		{
+			TCHAR source[LINE_SIZE];
+			GetErrorSourceText(line, source, _countof(source));
+			text = DiagJsonRecord(_T("error"), _T("TimeoutError"), AHK_EXIT_TIMEOUT, message, _T(""), _T("")
+				, Line::sSourceFile[line->mFileIndex], (int)line->mLineNumber, 0, source, _T(""));
+		}
+		else
+			text = FormatStdErrText(message, _T(""), line->mFileIndex, line->mLineNumber, false, line, false, mErrorStdOutColor);
+		PrintErrorStdOut(text.c_str(), (int)text.size(), _T("**"));
+	}
+	if (mTestMode)
+		PrintErrorStdOut(mDiagJson ? _T("{\"kind\":\"test\",\"status\":\"fail\",\"reason\":\"timeout\"}\n")
+			: _T("TEST FAIL (timed out)\n"), 0, _T("*"));
+}
+
+
 void Script::ScriptWarning(WarnMode warnMode, LPCTSTR aWarningText, LPCTSTR aExtraInfo, Line *line)
 {
 	if (!line) line = mCurrLine;
@@ -1943,6 +2003,7 @@ void Script::ScriptWarning(WarnMode warnMode, LPCTSTR aWarningText, LPCTSTR aExt
 		warnMode = g_WarnMode;
 	if (warnMode == WARNMODE_OFF)
 		return;
+	++mWarningCount;
 
 	// In /Diag=json mode, emit the warning as a JSON record too, so it doesn't corrupt
 	// the structured stream with plain text.

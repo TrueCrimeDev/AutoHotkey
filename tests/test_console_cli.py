@@ -29,6 +29,7 @@ HELP_SPELLINGS = (
     "/Headless", "--headless",
     "/Diag[=text|json]", "--diag[=text|json]",
     "/ErrorStdOut[=encoding]", "/ErrorStdOut:color", "nocolor",
+    "/Strict", "--strict", "/Timeout=seconds", "--timeout=seconds", "-e code",
     "/Trace[=text|json]", "--trace[=text|json]",
     "/Eval", "--eval",
     "/Debug[=host[:port]|stdio]",

@@ -2318,6 +2318,8 @@ public:
 	bool mIsRestart; // The app is restarting rather than starting from scratch.
 	bool mHeadless; // true to disable dialog-first error handling and favor stream output.
 	bool mCheckMode; // true when invoked in syntax-check mode.
+	bool mCheckStrict = false; // true if a warning fails the check (--strict).
+	int mWarningCount = 0; // Number of warnings reported, for mCheckStrict.
 	bool mTestMode; // true when invoked in single-script test mode.
 	bool mReplMode; // true when invoked via the `repl` subcommand (interactive/pipe-driven eval session).
 	bool mMcpMode; // true when invoked via the `mcp` subcommand (stdio JSON-RPC MCP server; no script is loaded).
@@ -2334,10 +2336,13 @@ public:
 	int DefaultExitCode(ExitReasons aExitReason) const;
 	void PrintErrorStdOut(LPCTSTR aErrorText, int aLength = 0, LPCTSTR aFile = _T("*"));
 	void ReportHeadlessDialog(LPCTSTR aDialog, LPCTSTR aTitle, LPCTSTR aText, LPCTSTR aResult);
+	void ReportFileError(LPCTSTR aFile, LPCTSTR aErrorText, int aExitCode);
+	void ReportTimeout(double aSeconds);
 	void PrintErrorStdOut(LPCTSTR aErrorText, LPCTSTR aExtraInfo, FileIndexType aFileIndex, LineNumberType aLineNumber, Line *aLine = nullptr);
 #ifndef AUTOHOTKEYSC
 	bool mValidateThenExit;
 	LPTSTR mCmdLineInclude;
+	LPCSTR mInlineCode = nullptr; // Source given by -e, in UTF-8.  It takes the place of stdin for the script "*".
 #endif
 
 	int mUninterruptedLineCountMax; // 32-bit for performance (since huge values seem unnecessary here).

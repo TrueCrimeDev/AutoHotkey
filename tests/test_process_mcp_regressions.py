@@ -291,6 +291,14 @@ Loop 145
         self.assertEqual((result["ok"], result["exitCode"]), (False, 13))
         self.assertTrue(result["diagnostics"])
 
+    def test_check_reads_only_its_file(self):
+        # The check command takes more paths, but the tool promises one file.
+        good = self.script("good.ahk", 'Print("x")\n')
+        self.script("broken.ahk", "value := (\n")
+        result = self.call("check", file=str(good), args=["broken.ahk", "--nope"], cwd=str(self.root))
+        self.assertEqual((result["ok"], result["exitCode"], result["stdout"]),
+                         (True, 0, '{"kind":"check","status":"pass"}\n'))
+
     def test_context_radius_saturates_without_integer_overflow(self):
         path = self.script("context.ahk", "first\nsecond")
         result = self.call("get_source_context", file=str(path), line=1, radius=9223372036854775807)

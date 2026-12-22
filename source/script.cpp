@@ -1823,6 +1823,14 @@ ResultType Script::OpenIncludedFile(TextStream *&ts, LPCTSTR aFileSpec, bool aAl
 		codepage = CP_UTF8;
 		ts = new TextMem();
 	}
+	else if (mInlineCode && !_tcscmp(aFileSpec, _T("*")))
+	{
+		textbuf.mBuffer = (void *)mInlineCode;
+		textbuf.mLength = (DWORD)strlen(mInlineCode);
+		filespec_to_open = textbuf;
+		codepage = CP_UTF8;
+		ts = new TextMem();
+	}
 	else if (*aFileSpec == '*' && aFileSpec[1] && (hRes = FindResource(NULL, aFileSpec + 1, RT_RCDATA)))
 	{
 		HGLOBAL hResData = LoadResource(NULL, hRes);

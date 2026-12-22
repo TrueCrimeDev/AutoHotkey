@@ -144,8 +144,9 @@ One executable, selected into different modes by its first arguments:
 | `AutoHotkey64Console.exe /ErrorStdOut=UTF-8 script.ahk` | …with an explicit encoding |
 | `AutoHotkey64Console.exe /Headless script.ahk` | Route prompts to `stderr` and answer standard dialogs automatically. See [the dialog policy](#ci-for-autohotkey-libraries). |
 | `AutoHotkey64Console.exe /Diag=json script.ahk` | Runtime errors → `stderr` as JSON |
-| `AutoHotkey64Console.exe check script.ahk` | Parse only — exit `0` (ok) / `13` (fail) |
-| `AutoHotkey64Console.exe test script.ahk` | Run as a test. Return explicit script exit codes, `0` for a normal pass, `10` for an uncaught error, `12` for a parse error, or `14` for a persistent script or execution failure. |
+| `AutoHotkey64Console.exe check path...` | Parse only — exit `0` (ok) / `13` (fail). Takes files, folders and wildcards; `--strict` fails on warnings too. |
+| `AutoHotkey64Console.exe -e "code"` | Run code from the command line |
+| `AutoHotkey64Console.exe test script.ahk` | Run as a test. Return explicit script exit codes, `0` for a normal pass, `10` for an uncaught error, `12` for a parse error, or `14` for a persistent script or execution failure. `--timeout=60` stops a script that hangs (`124`). |
 | `AutoHotkey64Console.exe repl [script.ahk]` | Interactive / pipe-driven eval session ([REPL](#repl)) |
 | `AutoHotkey64Console.exe mcp` | Native local tools over stdin/stdout |
 | `AutoHotkey64Console.exe --help` | Commands, flags, and usage |
@@ -163,8 +164,13 @@ bin\AutoHotkey64Console.exe /Headless /Diag=json script.ahk 2>diagnostics.jsonl
 ```
 
 Global flags can precede a command: `/Headless /Diag=json check script.ahk`.
-Arguments after the script filename belong to the script. Use `--` before a script
-filename which would otherwise be interpreted as a command or flag.
+Arguments after the script filename belong to the script. `check` runs nothing, so it
+reads them as more paths and flags. Use `--` before a script filename which would
+otherwise be interpreted as a command or flag.
+
+`-e` takes the place of the script file, and each further `-e` adds a line. Use single
+quotes inside the code: `-e "Print('hi')"` works in PowerShell, cmd and Git Bash alike,
+while Windows PowerShell 5.1 strips inner double quotes.
 
 `--help` lists every spelling the parser accepts, with its value syntax. The same list:
 
@@ -174,6 +180,9 @@ filename which would otherwise be interpreted as a command or flag.
 | `/Diag[=text\|json]`, `--diag[=text\|json]` | Diagnostic format on `stderr` (default `text`) |
 | `/ErrorStdOut[=encoding]` | Diagnostic text encoding: `UTF-8`, `UTF-16`, `CPnnn` or `nnn` |
 | `/ErrorStdOut:color\|nocolor` | Force ANSI color on or off (`nocolor` also `none`, `off`) |
+| `/Strict`, `--strict` | With `check`: a warning fails the check. A call to a function that does not exist is only a warning. |
+| `/Timeout=seconds`, `--timeout=seconds` | With `run` or `test`: stop the script after this long, report the line it was on and exit `124` |
+| `-e code` | Run this code instead of a script file. Repeat it to add lines. |
 | `/Trace[=text\|json]`, `--trace[=text\|json]` | Stream statements to `stderr` (`json` emits one event per line). Tracing alone leaves dialogs interactive. |
 | `/Eval`, `--eval` | Enable `Eval()` in the script |
 | `/Debug[=host[:port]\|stdio]` | Connect to a DBGp debugger (default `localhost:9000`); `stdio` speaks DBGp over stdin/stdout |
@@ -238,7 +247,8 @@ Fields (`schema` 2):
 
 `#Warn` diagnostics flow through the same formatter, so a warning becomes a
 `"severity":"warning"` record instead of corrupting stdout. The `check` subcommand emits
-`{"kind":"check","status":"pass"}` on success.
+`{"kind":"check","status":"pass"}` on success. With several files it always ends with one
+verdict, such as `{"kind":"check","status":"fail","files":12,"failed":1}`.
 
 ### Stream separation
 
@@ -265,6 +275,7 @@ Failures are distinguishable by exit code alone — no output scraping required:
 | `13` | `check` failed | `Check` |
 | `14` | `test` failed | `Test` |
 | `64` | CLI usage error | `Usage` |
+| `124` | Stopped by `/Timeout` | `Timeout` |
 | `130` | Ctrl+C / console close / logoff / shutdown | `ExternalSignal` |
 
 `ExitApp(n)` with any other `n` passes that code straight through.
@@ -530,8 +541,8 @@ steps:
     env: { GH_TOKEN: ${{ github.token }} }
 ```
 
-This needs a published `v*` tag release; until one exists, `gh release download` fails
-with `release not found`, so build the engine per [`BUILD.md`](BUILD.md) instead.
+Folders, `--strict` and `--timeout` below need a release newer than
+`v2.1-alpha.40-console`. To build the engine yourself, see [`BUILD.md`](BUILD.md).
 
 **2. Write `tests/run.ahk`** that `#Include`s the framework and every `tests/*.test.ahk`
 (copy [`tests/Test.ahk`](tests/Test.ahk) and [`tests/run.ahk`](tests/run.ahk) from this
@@ -547,10 +558,12 @@ under GitHub Actions, and writes JUnit XML when `AHK_TEST_JUNIT` is set. The sub
 suite `qa/run.ahk` writes the same shape (one `testsuite` per test file, one `testcase` per
 assertion) when `AHK_QA_JUNIT` is set.
 
-**3. Run it** with coverage and machine-readable diagnostics:
+**3. Check every script, then run the tests** with a time limit, coverage and
+machine-readable diagnostics:
 
 ```yaml
-  - run: bin\AutoHotkey64Console.exe /Headless /Diag=json /Coverage=coverage.lcov test tests\run.ahk 2>diag.jsonl
+  - run: bin\AutoHotkey64Console.exe check --strict src tests
+  - run: bin\AutoHotkey64Console.exe /Diag=json /Coverage=coverage.lcov /Timeout=300 test tests\run.ahk 2>diag.jsonl
   - if: failure()
     shell: pwsh
     run: |

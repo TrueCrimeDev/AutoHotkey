@@ -550,7 +550,7 @@ DBG_STALE=("continue without the debugger?" "Continue running the script without
 
 t_begin "README.md describes the debugger notices, not the old modal box"
 if [[ -f $HOOKS_DIR/README.md ]]; then
-    readme=$(tr -s ' \n' '  ' < "$HOOKS_DIR/README.md")   # the notices wrap across lines
+    readme=$(tr -s ' \r\n' '   ' < "$HOOKS_DIR/README.md")   # the notices wrap across lines
     for n in "$DBG_NOTICE" "$DBG_LOST"; do [[ $readme == *"$n"* ]] || bad "README.md lacks \"$n\""; done
     for n in "${DBG_STALE[@]}"; do [[ $readme != *"$n"* ]] || bad "README.md still says \"$n\""; done
 fi

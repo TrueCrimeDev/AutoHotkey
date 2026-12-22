@@ -134,7 +134,12 @@ one in view. The clipboard is still shared with the user's session.
 `{"kind":"check","status":"pass"}` with `--diag=json`) on stdout and returns 0;
 it returns 13 for a syntax failure and also when the script file is missing
 (`Script file not found.`, line 0), so read the diagnostic before calling it a
-syntax error. `run` returns 12 for parse errors and 10 for uncaught runtime
+syntax error. `check` takes any number of files, folders and wildcards and gives
+one verdict (`CHECK FAIL (1 of 12)`); an engine whose `--capabilities` lacks
+`checkPaths` checks only the first and ignores the rest. A call to a missing
+function is only a warning, so `check` passes it unless `--strict` is given.
+`--timeout=SECONDS` stops a hung `run` or `test` with exit 124 and the line it
+was on, and `-e "code"` runs code without a file (see `updates.md` §30). `run` returns 12 for parse errors and 10 for uncaught runtime
 errors. `test` returns 0 on pass and 14 only for an explicit `ExitApp(14)`, a
 persistent script, or an execution failure; an uncaught error inside a test
 still returns 10, and `Exit(n)` or `ExitApp(n)` returns `n`. A nonzero `Exit(n)`

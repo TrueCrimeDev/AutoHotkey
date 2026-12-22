@@ -1332,3 +1332,31 @@ unlogged loop session between 3 and now.)
 - Gate 18/18 on x64 with and without LTO and on Win32 (qa 1515/1515,
   1515/1515 and 1514/1514), `check_all` 125/125, `conformance_native.py`
   60/60.
+
+### Session 29 (2026-12-21) — `check` for many files, `--strict`, `--timeout`, `-e`
+
+- `m1/console-check-and-one-liners`, on top of PR #46. User reference:
+  `updates.md` §30.
+- **False pass fixed**: `check good.ahk broken.ahk` read only the first file and
+  returned 0. The parser stopped at the first filename and handed the rest to
+  `A_Args`, which nothing reads in check mode. `CheckPaths`
+  (`source/console_check.cpp`) now checks every file, folder and wildcard, one
+  child engine per file, up to 16 at once. One existing file still takes the
+  old in-process path and prints the same verdict.
+- `check --strict` returns 13 if anything was warned about
+  (`Script::mWarningCount`, counted in `ScriptWarning`).
+- `--timeout=SECONDS` for `run` and `test`: a thread reports the current line
+  and ends the process with 124. It reads no call stack, because the script's
+  thread is still changing it. 284 busy scripts stopped this way (string and
+  object churn, exceptions, recursion, Eval, JSON, regex) all ended cleanly.
+- `-e code` goes through the stdin-script path with a memory buffer, so stdin
+  stays free for the script.
+- `FormatDiagJson`'s record writer is now `DiagJsonRecord`, which
+  `ReportFileError` and `ReportTimeout` share.
+- The native MCP `check` tool drops `args`, which the command would now take
+  for more files.
+- `.claude/hooks/test-hooks.sh` failed one case in any checkout with CRLF line
+  endings, because it matched wrapped text with only LF removed.
+- Verified: gate 19/19 on x64 with and without LTO and on Win32 (the new suite
+  is `tests/test_console_check.py`, 29 tests), `conformance_native.py` 60/60,
+  hook tests 171/171.

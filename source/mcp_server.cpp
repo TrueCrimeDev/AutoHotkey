@@ -1405,7 +1405,8 @@ bool ToolEngine(const JVal &args, wstring &out, wstring &err_msg, LPCWSTR mode)
 	cmd += mode;
 	cmd += L" --"; // The file is data even when its name resembles an engine option.
 	AppendQuotedArg(cmd, file.c_str());
-	if (const JVal *v = args.Get(L"args"))
+	// The check command would take these for more files. A check runs nothing that could use them.
+	if (const JVal *v = wcscmp(mode, L"check") ? args.Get(L"args") : nullptr)
 	{
 		if (v->kind != JVal::J_ARR)
 		{

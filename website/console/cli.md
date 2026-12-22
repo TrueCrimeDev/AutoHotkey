@@ -10,12 +10,20 @@ ahk --version
 ahk --capabilities
 ahk run .\hello.ahk
 ahk check .\hello.ahk
-ahk test .\tests.ahk
+ahk check --strict .\src .\tests
+ahk test --timeout=60 .\tests.ahk
+ahk -e "Print('hi')"
 ahk repl
 ahk mcp
 ```
 
 `run` is optional: `ahk hello.ahk` also executes the file. Global flags can precede the command. Arguments after the script path belong to the script, through `A_Args`. Use `--` for a filename that would otherwise look like a flag or command.
+
+`check` accepts any number of files, folders and wildcards. Folders are searched for `.ahk` files, apart from dot-folders and `node_modules`. The exit code is `13` if any file fails or a path matches nothing. A call to a function that does not exist is only a warning, so add `--strict` in CI to fail on warnings as well.
+
+`--timeout=SECONDS` stops `run` or `test` when a script hangs, reports the line it was on and exits `124`.
+
+`-e` runs code from the command line, and each further `-e` adds a line. Use single quotes inside the code, because Windows PowerShell 5.1 strips inner double quotes.
 
 ## Paths with spaces
 

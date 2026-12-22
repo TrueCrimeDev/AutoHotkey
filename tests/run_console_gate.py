@@ -24,6 +24,7 @@ PRIORITY_SUITES = (
     "test_debugger_fatal.py",
     "test_process_mcp_regressions.py",
     "test_console_repl.py",
+    "test_console_check.py",
     "test_console_cli.py",
     "test_console_trace.py",
     "test_debugger_property_data.py",
@@ -96,7 +97,7 @@ def main():
         )],
         [str(engine), "test", "/Headless", "/Eval", str(ROOT / "tests/test_eval_flag.ahk")],
         *[[sys.executable, str(ROOT / "tests" / suite), str(engine)] for suite in (
-            "test_qa_runner.py", "test_console_cli.py", "test_console_repl.py", "test_mcp_protocol.py",
+            "test_qa_runner.py", "test_console_cli.py", "test_console_check.py", "test_console_repl.py", "test_mcp_protocol.py",
             "test_console_trace.py", "test_console_coverage.py", "test_runtime_regressions.py",
             "test_process_mcp_regressions.py", "test_debugger_fatal.py", "test_debugger_property_data.py", "test_debugger_eval.py",
             "test_vscode_matcher.py"

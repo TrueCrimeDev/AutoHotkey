@@ -435,18 +435,19 @@ Interaction with `OnExit` script callbacks: the console handler runs on a separa
 
 ## 7. Exit code reference (combined)
 
-Existing exit-code taxonomy is preserved unchanged from the fork's prior behaviour. The new code is `130` for external signals.
+Existing exit-code taxonomy is preserved unchanged from the fork's prior behaviour. The added codes are `130` for external signals and `124` for `/Timeout`.
 
 | Code | Meaning | Crash log `reason=` |
 |---|---|---|
 | `0` | Success | `Normal` |
-| `1`–`9`, `15`–`63`, `65`–`129`, `131`–`255` | `ExitApp(n)` with non-reserved n | `ExitApp(n)` |
+| `1`–`9`, `15`–`63`, `65`–`123`, `125`–`129`, `131`–`255` | `ExitApp(n)` with non-reserved n | `ExitApp(n)` |
 | `10` | Uncaught script-level exception | `Error` |
 | `11` | Internal/critical error OR SEH fault | `Critical` or `Fatal` |
 | `12` | Parse / load failure | `Parse` |
 | `13` | `check` subcommand failed | `Check` |
 | `14` | `test` subcommand failed | `Test` |
 | `64` | CLI usage error | `Usage` |
+| `124` | Stopped by `/Timeout` | `Timeout` |
 | `130` | Ctrl+C / Ctrl+Break / console close / logoff / shutdown | `ExternalSignal` |
 
 Under `test`, a script that runs to its end exits `0` and prints `TEST PASS`.
@@ -468,6 +469,9 @@ All flags in this list are fork-only additions. Existing AHK flags (`/ErrorStdOu
 | `/CrashLog=<path>` (or `--crashlog=<path>`) | Enable structured crash logging to `<path>`. Off by default. |
 | `/StdErrFile=<path>` (or `--stderrfile=<path>`) | Duplicate all stderr writes to `<path>`. Off by default. |
 | `/Coverage=<path>` (or `--coverage=<path>`) | Write an LCOV line-coverage report for every loaded script file to `<path>` at exit (§17). Off by default. |
+| `/Strict` (or `--strict`) | With `check`: exit `13` if anything was warned about (§30). |
+| `/Timeout=<seconds>` (or `--timeout=<seconds>`) | With `run` or `test`: stop the script after this long and exit `124` (§30). |
+| `-e <code>` | Run code instead of a script file; repeat it to add lines (§30). |
 | `/Trace=json` (or `--trace=json`) | Like `/Trace`, but one JSON event per executed statement (§20). `/Trace=text` is the default text form. |
 | `--headless`, `--diag[=text\|json]`, `--check`, `--test` | Git Bash spellings of `/Headless`, `/Diag`, `/Check` and `/Test` (Git Bash turns a leading `/` into a path). `/Debug`, `/ErrorStdOut` and `/include` have no `--` form: double the slash there (`//Debug`). |
 
@@ -1341,3 +1345,74 @@ $engine = 'bin\AutoHotkey64Console.exe'
 python tools\describe_console.py $engine engine.json
 & $engine /Headless tools\bench_process_pipe.ahk | Tee-Object timings.txt
 ```
+
+## 30. `check` for many files, `--strict`, `--timeout` and `-e` (2026-12-21)
+
+### `check path...`
+
+`check` looked at its first argument only. `check good.ahk broken.ahk` printed
+`CHECK PASS` and returned 0, so a wildcard that Git Bash had expanded passed no
+matter what the other files held. It now checks everything it is given:
+
+```powershell
+ahk check src tests\run.ahk          # a folder is searched for .ahk files
+ahk check lib\*.ahk --diag=json      # options may follow the paths
+```
+
+- Folders are searched to any depth, except for dot-folders, `node_modules` and
+  junctions. A folder's own files come first, then its subfolders, in name order.
+- Each file gets an engine process of its own, up to 16 at a time. Diagnostics
+  keep the order of the files, on the streams a single check would use.
+- One verdict ends the output: `CHECK PASS (12 files)` or `CHECK FAIL (1 of 12)`,
+  or with `/Diag=json` `{"kind":"check","status":"fail","files":12,"failed":1}`.
+  A file named more than once counts once.
+- The exit code is 13 if any file fails. A folder or wildcard with no `.ahk`
+  files fails too, because passing would hide a mistyped path.
+- One existing file still reports exactly as before: `CHECK PASS`, no count.
+- An unknown option after the filename is a usage error (64); it used to be
+  ignored as a script argument.
+
+### `check --strict`
+
+A call to a function that does not exist is only a warning
+(`This global variable appears to never be assigned a value.`), so `check`
+passes it. With `--strict` any warning returns 13 and the verdict is
+`CHECK FAIL (warnings: 1)`. Warnings that the script turns off with `#Warn` do
+not count.
+
+### `run --timeout=SECONDS`, `test --timeout=SECONDS`
+
+Stops a script that hangs, wherever it is: in a loop, blocked in a `DllCall`,
+waiting for events, still reading its source from stdin, or in an `OnExit`
+callback. It reports the line that was running and exits 124, the code that
+`timeout(1)` uses:
+
+```text
+C:\repo\tests\hang.ahk (3) : ==> Timed out after 5 s.
+          1| F() {
+          2|     Loop
+        > 3|         Sleep(50)
+TEST FAIL (timed out)
+```
+
+`/Diag=json` gives one record of type `TimeoutError`. `/Coverage` and `/CrashLog`
+(`reason=Timeout`) are still written, and processes started with `ProcessPipe`
+end with the script. `OnExit` callbacks do not run.
+
+### `-e code`
+
+Runs code without a file. Repeat `-e` to add lines; the rest of the command line
+goes to `A_Args`:
+
+```powershell
+ahk -e "Print(A_Args[1])" hello
+ahk -e "#Requires AutoHotkey v2.1-alpha.40" -e "Print(JSON.Stringify({a: 1}))"
+```
+
+It works with `run`, `test`, `check` and `repl`, where it loads definitions for the
+session. The script is named `*`, as one read from stdin is, but stdin stays free
+for the script to read. Use single quotes inside the code: Windows PowerShell 5.1
+strips inner double quotes. This is not `--eval`, which enables the `Eval`
+function.
+
+Tests: `tests/test_console_check.py`.
