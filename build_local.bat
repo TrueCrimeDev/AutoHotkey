@@ -6,7 +6,7 @@ REM `git describe` to derive RAW_AHK_VERSION/AhkVersionN; we pin both here so
 REM the build doesn't regress to an older tag when the working tree is dirty
 REM (or when the latest tag doesn't reflect what this fork actually ships).
 set "RawAhkVersion=2.1-alpha.41+Console"
-set "AhkVersionN=2,1,0,38"
+set "AhkVersionN=2,1,0,41"
 
 REM VS 2026 BuildTools
 if exist "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvarsall.bat" (

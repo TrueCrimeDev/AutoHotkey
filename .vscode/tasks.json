@@ -256,7 +256,7 @@
                 "cwd": "${workspaceFolder}",
                 "env": {
                     "RawAhkVersion": "2.1-alpha.41+Console",
-                    "AhkVersionN": "2,1,0,38"
+                    "AhkVersionN": "2,1,0,41"
                 },
                 "shell": {
                     "executable": "cmd.exe",
@@ -282,7 +282,7 @@
                 "cwd": "${workspaceFolder}",
                 "env": {
                     "RawAhkVersion": "2.1-alpha.41+Console",
-                    "AhkVersionN": "2,1,0,38"
+                    "AhkVersionN": "2,1,0,41"
                 },
                 "shell": {
                     "executable": "cmd.exe",
@@ -308,7 +308,7 @@
                 "cwd": "${workspaceFolder}",
                 "env": {
                     "RawAhkVersion": "2.1-alpha.41+Console",
-                    "AhkVersionN": "2,1,0,38"
+                    "AhkVersionN": "2,1,0,41"
                 },
                 "shell": {
                     "executable": "cmd.exe",

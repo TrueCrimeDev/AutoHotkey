@@ -12,7 +12,7 @@
 #ifdef RC_INVOKED
 	#define AHK_VERSION RAW_AHK_VERSION
 	#ifndef AHK_VERSION_N
-	#define AHK_VERSION_N 2,1,0,38
+	#define AHK_VERSION_N 2,1,0,41
 	#endif
 #else
 	// Use global variables rather than macros so only ahkversion.cpp needs to be recompiled
