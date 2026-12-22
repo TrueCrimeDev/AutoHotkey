@@ -42,14 +42,17 @@ class QaRunnerTests(unittest.TestCase):
     def fixture(self, name, source):
         (self.qa / "tests" / f"test_{name}.ahk").write_text(source, encoding="utf-8")
 
-    def run_suite(self, timeout_ms=2000, junit=None, coverage_dir=None, cwd=None):
+    def run_suite(self, timeout_ms=2000, junit=None, coverage_dir=None, cwd=None, jobs=None):
         env = dict(os.environ, AHK_QA_TIMEOUT_MS=str(timeout_ms))
         env.pop("AHK_QA_JUNIT", None)
         env.pop("AHK_QA_COVERAGE_DIR", None)
+        env.pop("AHK_QA_JOBS", None)
         if junit is not None:
             env["AHK_QA_JUNIT"] = str(junit)
         if coverage_dir is not None:
             env["AHK_QA_COVERAGE_DIR"] = str(coverage_dir)
+        if jobs is not None:
+            env["AHK_QA_JOBS"] = str(jobs)
         child = subprocess.Popen(
             [str(ENGINE), "/Headless", "/ErrorStdOut", str(self.qa / "run.ahk")],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -216,6 +219,28 @@ Loop
         code, output = self.run_suite()
         self.assertEqual(code, 0, output)
         self.assertFalse(report.exists())
+
+    def test_parallel_workers_preserve_deterministic_order(self):
+        # Earlier alphabetically sleeps longer than later; output and JUnit must still stay sorted.
+        self.fixture("a_slow", 'Sleep(150)\nPrint("qa: 1 passed, 0 failed")\nExitApp(0)')
+        self.fixture("b_fast", 'Print("qa: 1 passed, 0 failed")\nExitApp(0)')
+        self.fixture("c_mid", 'Sleep(60)\nPrint("qa: 1 passed, 0 failed")\nExitApp(0)')
+        report = Path(self.temp.name) / "parallel.xml"
+        code, output = self.run_suite(junit=report, jobs=3)
+        self.assertEqual(code, 0, output)
+        a_pos = output.index("[PASS] test_a_slow.ahk")
+        b_pos = output.index("[PASS] test_b_fast.ahk")
+        c_pos = output.index("[PASS] test_c_mid.ahk")
+        self.assertLess(a_pos, b_pos)
+        self.assertLess(b_pos, c_pos)
+        names = [s.get("name") for s in ET.parse(report).getroot().findall("testsuite")]
+        self.assertEqual(names, ["test_a_slow.ahk", "test_b_fast.ahk", "test_c_mid.ahk"])
+
+    def test_invalid_jobs_fails_suite(self):
+        self.fixture("pass", 'Print("qa: 1 passed, 0 failed")\nExitApp(0)')
+        code, output = self.run_suite(jobs="0")
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("AHK_QA_JOBS", output)
 
 
 if __name__ == "__main__":

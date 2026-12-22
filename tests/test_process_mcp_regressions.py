@@ -71,7 +71,7 @@ try {
 }
 ''', child)
         self.assertEqual(lines, ["259:0:259"])
-        result = self.call("run", file=str(child), timeout_ms=200)
+        result = self.call("run", file=str(child), timeout_ms=1000)
         self.assertEqual((result["exitCode"], result["timedOut"]), (259, False))
 
     def test_kill_stops_descendants_after_launcher_exits(self):

@@ -15,6 +15,7 @@ listen on a free loopback port, let the engine connect, read its init packet
 and reset the connection; the refused case points /Debug at a port that was
 bound and closed just before.
 """
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -232,11 +233,16 @@ class DebuggerFatalError(unittest.TestCase):
 
     def test_refused_connection_continues_without_debugger(self):
         # Nothing listens on the port: no Abort/Retry/Ignore box, the script runs on.
+        # Each refused localhost connect retries for ~2 s on Windows, so run the
+        # three independent subcases concurrently and assert on the main thread.
         mirror = self.root / "stderr.txt"
         cases = (["/Headless", f"/StdErrFile={mirror}"], ["/ErrorStdOut"], ["/Headless", "/Diag=json"])
-        for index, options in enumerate(cases):
+        with ThreadPoolExecutor(max_workers=len(cases)) as pool:
+            outcomes = list(pool.map(
+                lambda item: self.run_refused(f"refused_{item[0]}.ahk", *item[1]),
+                enumerate(cases)))
+        for options, (port, result) in zip(cases, outcomes):
             with self.subTest(options=options):
-                port, result = self.run_refused(f"refused_{index}.ahk", *options)
                 self.assert_notice(result.stderr, "connect", port, options)
                 self.assertEqual(result.stdout.splitlines(), [b"after-connect"], result.stderr)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -247,13 +253,26 @@ class DebuggerFatalError(unittest.TestCase):
     def test_reset_at_first_break_continues_without_debugger(self):
         # Connect() breaks before the first line, so this is the receive in that break.
         cases = (["/Headless"], ["/ErrorStdOut"], ["/Headless", "/Diag=json"])
-        for index, options in enumerate(cases):
-            with self.subTest(options=options):
-                session = self.start(f"first_break_{index}.ahk",
-                                     'Sleep(500)\nPrint("after-reset")\n', *options)
+
+        def run_case(item):
+            index, options = item
+            session = SocketSession(self.write(f"first_break_{index}.ahk",
+                                               'Sleep(200)\nPrint("after-reset")\n'), *options)
+            try:
+                session.accept()
+                init_tag = session.packet().tag
                 session.reset()
                 code, output, errors = session.finish()
-                self.assert_notice(errors, "lost", session.port, options)
+                return init_tag, session.port, code, output, errors
+            finally:
+                session.close()
+
+        with ThreadPoolExecutor(max_workers=len(cases)) as pool:
+            outcomes = list(pool.map(run_case, enumerate(cases)))
+        for options, (init_tag, port, code, output, errors) in zip(cases, outcomes):
+            with self.subTest(options=options):
+                self.assertTrue(init_tag.endswith("init"))
+                self.assert_notice(errors, "lost", port, options)
                 self.assertEqual(output.splitlines(), [b"after-reset"], errors)
                 self.assertEqual(code, 0, errors)
 
@@ -288,14 +307,22 @@ class DebuggerFatalError(unittest.TestCase):
 
     def test_reset_while_running_continues_without_debugger(self):
         # After "run", the loss arrives as FD_CLOSE while the script sleeps.
+        # Keep sleeping until the test has observed the notice and verified the
+        # process is still alive, then signal via a file so it finishes promptly.
+        done = self.root / "done.flag"
         session = self.start("running.ahk",
-                             'FileAppend("running`n", "**")\nSleep(3000)\nPrint("after-reset")\n',
+                             f'FileAppend("running`n", "**")\n'
+                             f'deadline := A_TickCount + 10000\n'
+                             f'while !FileExist("{done}") && A_TickCount < deadline\n'
+                             f'    Sleep(50)\n'
+                             f'Print("after-reset")\n',
                              "/Headless")
         session.send("run -i 1")
         session.wait_for_stderr(b"running")
         session.reset()
         session.wait_for_stderr(plain_notice("lost", session.port))
         self.assertIsNone(session.process.poll())  # The notice does not end the script.
+        done.write_text("ok", encoding="ascii")
         code, output, errors = session.finish()
         self.assertEqual(errors.splitlines(), [b"running", plain_notice("lost", session.port)])
         self.assertEqual(output.splitlines(), [b"after-reset"], errors)
