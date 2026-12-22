@@ -455,14 +455,13 @@ DBGp commands: `run`, `step_into`, `step_over`, `breakpoint_set`, `property_get`
 
 - Target language version: `2.1-alpha.41+Console`, based on the upstream tag
   `v2.1-alpha.41` (`6b94344c`, released 2026-12-20), merged as `8e595dea`
-  (branch `m1/upstream-alpha41`, local only as of 2026-12-21). Alpha.40
+  (branch `m1/upstream-alpha41`). Alpha.40
   (`9d0f7605`) came in as `80957d1e` (PR #43). Release notes for
   alpha.21-41 are in `docs/alpha/`. How each alpha merged, the regressions
   it brought and the fork's fixes are in WORKLOG Sessions 17-22, 25 and 26.
 - Since 2026-12-21 all four `bin/AutoHotkey{64,32}{,Console}.exe` are the
-  local MSVC build of alpha.41 (x64 from `bd882231`, Win32 from `45e56917`,
-  which differ only in tests and docs); the alpha.40 four are kept as
-  `bin/*.61e6223f.bak`. mingw has not been built for alpha.41 (CI only).
+  local MSVC build of alpha.41 (`c8bc9f83`); the alpha.40 four are kept as
+  `bin/*.61e6223f.bak`. mingw has no local toolchain, so only CI builds it.
 - Alpha.41 changed module startup: `__Main` runs first, an `#Import` runs
   the imported module before the importing one (unless `*Lazy` or
   `*NoRun`), sub-modules nothing imports run after `__Main` in order of
