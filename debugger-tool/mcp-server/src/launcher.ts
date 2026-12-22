@@ -43,7 +43,7 @@ export class ScriptLauncher {
   private rawStderr = '';
   private scriptPath = '';
 
-  constructor(private client: DBGpClient) {}
+  constructor(private client: DBGpClient, private readonly spawnProcess = spawn) {}
 
   isRunning(): boolean {
     return this.child !== null && this.exitInfo === null;
@@ -59,6 +59,24 @@ export class ScriptLauncher {
 
   getExitInfo(): ExitInfo | null {
     return this.exitInfo;
+  }
+
+  /** Return null on timeout. Do not leave a timer keeping the event loop alive. */
+  async waitForExit(timeoutMs: number): Promise<ExitInfo | null> {
+    const child = this.child;
+    if (!child || this.exitInfo) return this.exitInfo;
+
+    return new Promise((resolve) => {
+      const onExit = (code: number | null) => {
+        clearTimeout(timer);
+        resolve({ code });
+      };
+      const timer = setTimeout(() => {
+        child.off('exit', onExit);
+        resolve(null);
+      }, timeoutMs);
+      child.once('exit', onExit);
+    });
   }
 
   /** Raw bytes the child wrote to its stderr pipe (engine diagnostics, not DBGp). */
@@ -77,7 +95,7 @@ export class ScriptLauncher {
     // Only translate to a Windows path when targeting a Windows binary.
     const scriptArg = exe.toLowerCase().endsWith('.exe') ? toWindowsPath(script) : script;
 
-    const child = spawn(exe, ['/Debug=stdio', scriptArg, ...(opts.args ?? [])], {
+    const child = this.spawnProcess(exe, ['/Debug=stdio', scriptArg, ...(opts.args ?? [])], {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
@@ -146,21 +164,15 @@ export class ScriptLauncher {
       return this.exitInfo ?? { code: null };
     }
 
-    const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()));
-
     try {
       await this.client.stop();
     } catch {
       // stop may fail if the session is wedged; fall through to kill
     }
 
-    const result = await Promise.race([
-      exited.then(() => true),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2000)),
-    ]);
-    if (!result) {
+    if (!(await this.waitForExit(2000))) {
       child.kill();
-      await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 1000))]);
+      await this.waitForExit(1000);
     }
 
     return this.exitInfo ?? { code: null };

@@ -24,7 +24,7 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
-import Anthropic from '@anthropic-ai/sdk';
+import type Anthropic from '@anthropic-ai/sdk';
 
 const client = new DBGpClient(9000);
 const launcher = new ScriptLauncher(client);
@@ -58,11 +58,13 @@ async function runAstOutline(file: string): Promise<{ hasError: number; count: n
 
 let anthropicClient: Anthropic | null = null;
 
-function getAnthropicClient(): Anthropic {
+async function getAnthropicClient(): Promise<Anthropic> {
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) throw new Error('ANTHROPIC_API_KEY environment variable not set');
-  if (!anthropicClient) anthropicClient = new Anthropic({ apiKey });
-  return anthropicClient;
+  if (anthropicClient) return anthropicClient;
+  // Only analyze_error with use_api enabled needs the SDK.
+  const { default: Client } = await import('@anthropic-ai/sdk');
+  return anthropicClient ??= new Client({ apiKey });
 }
 
 // === Variable Watch State ===
@@ -837,7 +839,7 @@ Format response as JSON:
 
         if (useApi) {
           try {
-            const apiClient = getAnthropicClient();
+            const apiClient = await getAnthropicClient();
             const response = await apiClient.messages.create({
               model: 'claude-sonnet-4-5-20250929',
               max_tokens: 1024,
