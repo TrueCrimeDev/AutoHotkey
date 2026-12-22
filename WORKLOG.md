@@ -1318,3 +1318,17 @@ unlogged loop session between 3 and now.)
 - Verified: gate 18/18 on x64 with and without LTO and on Win32 (qa 1452/1452,
   1452/1452 and 1451/1451 across 25 files), `check_all` 124/124,
   `conformance_native.py` 60/60, and the TypeScript client tests.
+
+### Session 28 (2026-12-21) — PR #46 brought up to date
+
+- Merged `m1/build-and-runtime-speed` into `fix/alpha40-console-correctness`
+  as `722d5674`. Both branches had rewritten `ProcessPipe`'s line buffering;
+  PR #46's version stays, because it also keeps embedded NULs. `ParseNumber`
+  combines the direct integer parse with `StrictNumberRange`: 30,000 random
+  number tokens give the same result as the alpha.41 engine.
+- The version now has one definition, `AHK_VER_ALPHA` and its siblings in
+  `source/ahkversion.h`. The string, the exe's file version and the tests
+  derive from it, so a bump changes one number there plus the docs.
+- Gate 18/18 on x64 with and without LTO and on Win32 (qa 1515/1515,
+  1515/1515 and 1514/1514), `check_all` 125/125, `conformance_native.py`
+  60/60.
