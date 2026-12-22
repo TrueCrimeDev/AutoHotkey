@@ -8,11 +8,47 @@ on:
     branches: [ alpha, main, master ]
   workflow_dispatch:  # Allow manual trigger
 
+permissions:
+  contents: read
+
+# Only superseded PR revisions share a group. Keep each push, tag and
+# manually dispatched run independent, including release and badge jobs.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  ci-tools:
+    runs-on: ubuntu-latest
+    outputs:
+      scope: ${{ steps.changes.outputs.scope || 'full' }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 2  # The PR merge commit and its parents, including the base.
+        # The name-only tree diff works without checking out the engine.
+        sparse-checkout-cone-mode: false
+        sparse-checkout: |
+          /cmake/*.cmake
+          /tools/*.py
+          /tests/test_ci_tools.py
+    - name: Test CI tools
+      run: python3 -m unittest discover -s tests -p test_ci_tools.py
+    - name: Select PR checks
+      id: changes
+      if: github.event_name == 'pull_request'
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: python3 tools/ci_scope.py "$BASE_SHA" >> "$GITHUB_OUTPUT"
+
   debugger-clients:
+    needs: ci-tools
+    if: needs.ci-tools.outputs.scope != 'docs'
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
+      with:
+        sparse-checkout: debugger-tool
 
     - uses: actions/setup-node@v4
       with:
@@ -27,7 +63,7 @@ jobs:
 
     - name: Install legacy MCP client dependencies
       working-directory: debugger-tool/mcp-server
-      run: npm ci --ignore-scripts
+      run: npm ci --ignore-scripts --prefer-offline
 
     - name: Build and test legacy MCP client
       working-directory: debugger-tool/mcp-server
@@ -35,82 +71,43 @@ jobs:
 
     - name: Install error-agent dependencies
       working-directory: debugger-tool/ahk-error-agent
-      run: npm ci --ignore-scripts
+      run: npm ci --ignore-scripts --prefer-offline
 
     - name: Build and test error agent
       working-directory: debugger-tool/ahk-error-agent
       run: npm test
 
   build:
+    name: build (${{ matrix.arch }})
+    needs: ci-tools
+    if: needs.ci-tools.outputs.scope != 'docs' && needs.ci-tools.outputs.scope != 'clients'
     runs-on: windows-2022
-
     strategy:
       matrix:
-        arch: [x64, Win32]
         include:
           - arch: x64
-            cmake_arch: x64
+            vs_arch: x64
             output_name: AutoHotkey64
           - arch: Win32
-            cmake_arch: Win32
+            vs_arch: x86
             output_name: AutoHotkey32
 
     steps:
     - uses: actions/checkout@v4
-      with:
-        submodules: recursive
 
-    - name: Setup MSVC
-      uses: microsoft/setup-msbuild@v2
-
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.11'
-
-    - name: Configure CMake
+    - name: Configure and build with MSVC and Ninja
+      shell: cmd
+      env:
+        AHK_VS_ARCH: ${{ matrix.vs_arch }}
       run: |
-        cmake -B build -A ${{ matrix.cmake_arch }} -DCMAKE_BUILD_TYPE=Release -DAHK_OUTPUT_DIR=out/msvc/${{ matrix.arch }}
+        call vsc-build-env.cmd || exit /b 1
+        cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAHK_LTO=ON -DAHK_OUTPUT_DIR=out/msvc/${{ matrix.arch }} || exit /b 1
+        cmake --build build --parallel %NUMBER_OF_PROCESSORS%
 
-    - name: Build
-      run: |
-        cmake --build build --config Release --target ${{ matrix.output_name }} ${{ matrix.output_name }}Console --parallel
-
-    - name: Copy x64 grammar runtime beside the tested engine
-      if: matrix.arch == 'x64'
-      run: Copy-Item bin/tree-sitter-ahk.dll out/msvc/${{ matrix.arch }}/
-
-    - name: Syntax-check every .ahk with the fresh engine
-      run: python tools/check_all.py out/msvc/${{ matrix.arch }}/${{ matrix.output_name }}Console.exe
-
-    - name: Native regression gate
-      run: python tests/run_console_gate.py out/msvc/${{ matrix.arch }}/${{ matrix.output_name }}Console.exe
-
-    - name: Native and script MCP conformance
-      if: matrix.arch == 'x64'
-      run: python debugger-tool/mcp-ahk/tests/conformance_native.py out/msvc/${{ matrix.arch }}/${{ matrix.output_name }}Console.exe
-
-    - name: Record artifact identity
-      shell: pwsh
-      run: |
-        $artifactDir = 'out/msvc/${{ matrix.arch }}'
-        & "$artifactDir/${{ matrix.output_name }}Console.exe" --version
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        @(Get-ChildItem -LiteralPath $artifactDir -Filter *.exe) | ForEach-Object {
-          $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $($_.Name)" | Set-Content -LiteralPath "$($_.FullName).sha256" -Encoding ascii
-        }
-        python tools/describe_console.py "$artifactDir/${{ matrix.output_name }}Console.exe" "$artifactDir/${{ matrix.output_name }}Console.capabilities.json"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-    - name: Upload Artifact
-      uses: actions/upload-artifact@v4
+    - uses: ./.github/actions/verify-engine
       with:
+        directory: out/msvc/${{ matrix.arch }}
         name: ${{ matrix.output_name }}
-        path: |
-          out/msvc/${{ matrix.arch }}/*.exe
-          out/msvc/${{ matrix.arch }}/*.sha256
-          out/msvc/${{ matrix.arch }}/*.capabilities.json
-        if-no-files-found: error
 
     - name: Upload x64 grammar runtime
       if: matrix.arch == 'x64'
@@ -122,72 +119,38 @@ jobs:
 
   # Both supported compiler routes gate the exact Console binary they publish.
   build-mingw:
+    needs: ci-tools
+    if: needs.ci-tools.outputs.scope != 'docs' && needs.ci-tools.outputs.scope != 'clients'
     runs-on: windows-2022
-
     steps:
     - uses: actions/checkout@v4
-      with:
-        submodules: recursive
-
-    - uses: actions/setup-python@v5
-      with:
-        python-version: '3.11'
 
     - name: Setup MSYS2 (mingw-w64)
       uses: msys2/setup-msys2@v2
       with:
         msystem: MINGW64
-        path-type: inherit   # exposes Windows cscript.exe for the manifest step
+        release: false       # Reuse the runner's MSYS2 installation.
+        path-type: inherit   # Use the runner's CMake, Ninja and cscript.exe.
         update: true
-        install: >-
-          mingw-w64-x86_64-gcc
-          mingw-w64-x86_64-cmake
-          mingw-w64-x86_64-ninja
+        install: mingw-w64-x86_64-gcc mingw-w64-x86_64-make
 
-    - name: Configure CMake (mingw)
+    - name: Configure and build with GCC and Ninja
       shell: msys2 {0}
-      run: cmake -S . -B build_mingw -G Ninja -DCMAKE_BUILD_TYPE=Release -DAHK_OUTPUT_DIR=out/mingw/x64
-
-    - name: Build (mingw)
-      shell: msys2 {0}
-      run: cmake --build build_mingw --target AutoHotkey64 AutoHotkey64Console --parallel
-
-    - name: Copy grammar runtime beside the tested engine
-      run: Copy-Item bin/tree-sitter-ahk.dll out/mingw/x64/
-
-    - name: Syntax-check every .ahk (mingw)
-      run: python tools/check_all.py out/mingw/x64/AutoHotkey64Console.exe
-
-    - name: Native regression gate (mingw)
-      run: python tests/run_console_gate.py out/mingw/x64/AutoHotkey64Console.exe
-
-    - name: Native and script MCP conformance (mingw)
-      run: python debugger-tool/mcp-ahk/tests/conformance_native.py out/mingw/x64/AutoHotkey64Console.exe
-
-    - name: Record artifact identity and compiler-specific filenames
-      shell: pwsh
+      env:
+        MAKE: mingw32-make.exe
       run: |
-        $artifactDir = 'out/mingw/x64'
-        & "$artifactDir/AutoHotkey64Console.exe" --version
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        @(Get-ChildItem -LiteralPath $artifactDir -Filter *.exe) | ForEach-Object {
-          $releaseName = "$($_.BaseName)-mingw.exe"
-          Copy-Item -LiteralPath $_.FullName -Destination "$artifactDir/$releaseName"
-          $hash = (Get-FileHash -LiteralPath "$artifactDir/$releaseName" -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $releaseName" | Set-Content -LiteralPath "$artifactDir/$releaseName.sha256" -Encoding ascii
-        }
-        python tools/describe_console.py "$artifactDir/AutoHotkey64Console-mingw.exe" "$artifactDir/AutoHotkey64Console-mingw.capabilities.json"
-        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        set -e
+        # The GUI and Console links run concurrently. Split the LTO workers.
+        jobs=$(nproc)
+        cmake -S . -B build_mingw -G Ninja -DCMAKE_BUILD_TYPE=Release -DAHK_LTO=ON -DAHK_OUTPUT_DIR=out/mingw/x64 \
+          -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DAHK_MINGW_LTO_JOBS=$(((jobs + 1) / 2))
+        cmake --build build_mingw --parallel "$jobs"
 
-    - name: Upload Artifact (mingw)
-      uses: actions/upload-artifact@v4
+    - uses: ./.github/actions/verify-engine
       with:
-        name: AutoHotkey64-mingw
-        path: |
-          out/mingw/x64/*-mingw.exe
-          out/mingw/x64/*-mingw.exe.sha256
-          out/mingw/x64/*-mingw.capabilities.json
-        if-no-files-found: error
+        directory: out/mingw/x64
+        name: AutoHotkey64
+        suffix: -mingw
 
   # Script-level tests with line coverage, run against the engine this workflow
   # just built. The same shape works in any AHK library repo: fetch the release
