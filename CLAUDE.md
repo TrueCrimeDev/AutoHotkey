@@ -462,13 +462,11 @@ DBGp commands: `run`, `step_into`, `step_over`, `breakpoint_set`, `property_get`
 
 - Target language version: `2.1-alpha.41+Console`, based on the upstream tag
   `v2.1-alpha.41` (`6b94344c`, released 2026-12-20), merged as `8e595dea`
-  (branch `m1/upstream-alpha41`). Alpha.40
-  (`9d0f7605`) came in as `80957d1e` (PR #43). Release notes for
-  alpha.21-41 are in `docs/alpha/`. How each alpha merged, the regressions
-  it brought and the fork's fixes are in WORKLOG Sessions 17-22, 25 and 26.
-- Since 2026-12-21 all four `bin/AutoHotkey{64,32}{,Console}.exe` are the
-  local MSVC build of alpha.41 (`c8bc9f83`); the alpha.40 four are kept as
-  `bin/*.61e6223f.bak`. mingw has no local toolchain, so only CI builds it.
+  (PR #47). Alpha.40 (`9d0f7605`) came in as `80957d1e` (PR #43). Release
+  notes for alpha.21-41 are in `docs/alpha/`. How each alpha merged, the
+  regressions it brought and the fork's fixes are in WORKLOG Sessions 17-22,
+  25 and 26; the speed, build and console work of 2026-12-21 (PRs #48, #46
+  and #49) is in Sessions 27-29.
 - Alpha.41 changed module startup: `__Main` runs first, an `#Import` runs
   the imported module before the importing one (unless `*Lazy` or
   `*NoRun`), sub-modules nothing imports run after `__Main` in order of
@@ -483,10 +481,13 @@ DBGp commands: `run`, `step_into`, `step_over`, `breakpoint_set`, `property_get`
   `-dirty` as soon as a tracked file differs from the commit (before
   2026-12-21 an unstaged edit still reported a clean one).
 - Always verify the actual executable's `--version` and hash; `bin/` may be
-  stale. Since 2026-12-08 all four `bin/AutoHotkey{64,32}{,Console}.exe` are
-  the local MSVC build of `61e6223f` (alpha.40 with PR #44's fixes). The
-  previous four are kept as `bin/*.adb06055.bak`; the older engines kept
-  are x64 pairs: `bin/*.7d6bc796.bak` (alpha.39 with the fork's 2026-11-16
+  stale. Since 2026-12-21 all four `bin/AutoHotkey{64,32}{,Console}.exe` are a
+  local MSVC build, with `-DAHK_LTO=ON`, of `alpha` at the merge of PR #49.
+  mingw has no local toolchain, so only CI builds it. Earlier engines are
+  kept in sets of four: `bin/*.c8bc9f83.bak` (alpha.41 as merged, before PRs
+  #48, #46 and #49), `bin/*.61e6223f.bak` (alpha.40 with PR #44's fixes) and
+  `bin/*.adb06055.bak` (alpha.40 as merged); and in x64 pairs:
+  `bin/*.7d6bc796.bak` (alpha.39 with the fork's 2026-11-16
   work), `bin/*.be8ecff3.bak` (before `/Headless` dialogs and `eval`),
   `bin/*.560b1f7e.bak` (alpha.39 as merged) and `bin/*.a6763d81.bak`
   (alpha.38). `bin/archive/` still holds the alpha.30-era builds.

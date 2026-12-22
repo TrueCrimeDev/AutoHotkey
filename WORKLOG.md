@@ -1236,8 +1236,7 @@ unlogged loop session between 3 and now.)
 - Merged the `v2.1-alpha.41` tag (`6b94344c`, released 2026-12-20) on
   `m1/upstream-alpha41` as `8e595dea`, branched from `alpha` at `61e6223f`
   in a separate worktree (`AutoHotkey-wt-alpha41`): 16 commits after
-  alpha.40, including the v2.0.34 merge and v2.0.35's four fixes. Not
-  pushed.
+  alpha.40, including the v2.0.34 merge and v2.0.35's four fixes. PR #47.
 - Left out: the `help` and `packaging/content/UX` submodule bumps and
   upstream's README changes. No new source file and nothing under
   `source/libx64call`, so CMake and `x64stub.s` are unchanged.
@@ -1360,3 +1359,5 @@ unlogged loop session between 3 and now.)
 - Verified: gate 19/19 on x64 with and without LTO and on Win32 (the new suite
   is `tests/test_console_check.py`, 29 tests), `conformance_native.py` 60/60,
   hook tests 171/171.
+- PRs #47, #45, #48, #46 and #49 each contain the ones before, so merging #49
+  landed all five. `bin/` holds a local `-DAHK_LTO=ON` build of that merge.
