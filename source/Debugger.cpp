@@ -35,7 +35,9 @@ CStringA g_DebuggerHost;
 CStringA g_DebuggerPort;
 bool g_DebugStdio = false;
 
-LPCTSTR g_AutoExecuteThreadDesc = _T("Auto-execute"); // This is used to reduce code size (allow comparing address vs. string).
+// Stack walkers identify this thread by address. A named array keeps that
+// identity even when GCC propagates string literals across LTO partitions.
+const TCHAR g_AutoExecuteThreadDesc[] = _T("Auto-execute");
 
 // The first breakpoint uses sMaxId + 1. Don't change this without also changing breakpoint_remove.
 int Breakpoint::sMaxId = 0;
@@ -109,7 +111,7 @@ inline bool BreakpointLineIsSlippery(Line *aLine)
 Line *Debugger::FindFirstLineForBreakpoint(int file_index, UINT line_no)
 {
 	Line *best_line = nullptr;
-	for (auto mod = g_script.mLastModule; mod; mod = mod->mPrev)
+	for (auto mod = g_script.mFirstModule; mod; mod = mod->mNext)
 		if (mod->mFileIndex == file_index || mod->HasFileIndex(file_index))
 		{
 			if (auto line = FindFirstLineForBreakpoint(file_index, line_no, mod->mFirstLine))

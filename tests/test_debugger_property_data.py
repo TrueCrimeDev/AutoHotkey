@@ -148,21 +148,50 @@ class StdioSession:
         self.process.stderr.close()
 
 
-class DebuggerPropertyData(unittest.TestCase):
-    def setUp(self):
-        self.folder = tempfile.TemporaryDirectory(prefix="ahk-debugger-property-")
-        self.addCleanup(self.folder.cleanup)
-        self.script = Path(self.folder.name) / "values.ahk"
-        self.script.write_text(SCRIPT, encoding="utf-8")
+SHORT_SCRIPT = """#Requires AutoHotkey v2.0
+short := "a" Chr(0x1F600) Chr(0xE9) Chr(0x4E2D) Chr(0x1F601)
+done := 1
+"""
+SHORT_BREAK_LINE = SHORT_SCRIPT.splitlines().index("done := 1") + 1
 
-    def start(self):
+
+class DebuggerPropertyData(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.folder = tempfile.TemporaryDirectory(prefix="ahk-debugger-property-")
+        cls.script = Path(cls.folder.name) / "values.ahk"
+        cls.script.write_text(SCRIPT, encoding="utf-8")
+        cls.short_script = Path(cls.folder.name) / "short.ahk"
+        cls.short_script.write_text(SHORT_SCRIPT, encoding="utf-8")
+        cls.session = cls._start_session(cls.script, BREAK_LINE)
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, "session", None) is not None:
+            cls.session.close()
+            cls.session = None
+        if getattr(cls, "folder", None) is not None:
+            cls.folder.cleanup()
+
+    @classmethod
+    def _start_session(cls, script, break_line):
         """Start the engine and run the script to the breakpoint after the values are built."""
-        session = StdioSession(self.script)
+        session = StdioSession(script)
+        try:
+            if session.packet().tag != "init":
+                raise AssertionError("Expected DBGp init packet")
+            session.command(f"breakpoint_set -t line -n {break_line}")
+            response = session.command("run")
+            if response.get("status") != "break":
+                raise AssertionError(f"Expected break status, got {ET.tostring(response)}")
+            return session
+        except BaseException:
+            session.close()
+            raise
+
+    def start(self, script=None, break_line=BREAK_LINE):
+        session = self._start_session(script or self.script, break_line)
         self.addCleanup(session.close)
-        self.assertEqual(session.packet().tag, "init")
-        session.command(f"breakpoint_set -t line -n {BREAK_LINE}")
-        response = session.command("run")
-        self.assertEqual(response.get("status"), "break", ET.tostring(response))
         return session
 
     def property_get(self, session, name, max_data):
@@ -197,7 +226,7 @@ class DebuggerPropertyData(unittest.TestCase):
         return text
 
     def test_ascii_values_arrive_intact(self):
-        session = self.start()
+        session = self.session
         self.assert_truncated(session, "ascii90k", ASCII_90K, 1000)
         for name, expected in (("ascii90k", ASCII_90K), ("ascii100k", ASCII_100K),
                                ("ascii180k", ASCII_180K)):
@@ -205,12 +234,12 @@ class DebuggerPropertyData(unittest.TestCase):
                 self.assert_whole(session, name, expected)
 
     def test_mixed_value_size_and_data(self):
-        session = self.start()
+        session = self.session
         self.assert_truncated(session, "mixed20k", MIXED_20K, 5000)
         self.assert_whole(session, "mixed20k", MIXED_20K)
 
     def test_limit_never_splits_a_surrogate_pair(self):
-        session = self.start()
+        session = self.session
         # "a" (1) + emoji (4) + e-acute (2) + CJK (3) + emoji (4) = 14 bytes.
         self.assertEqual(utf8_length(SHORT), 14)
         expectations = {1: "a", 2: "a", 4: "a", 5: "a\U0001F600", 6: "a\U0001F600",
@@ -223,7 +252,7 @@ class DebuggerPropertyData(unittest.TestCase):
         self.assert_whole(session, "short", SHORT)
 
     def test_session_ends_cleanly(self):
-        session = self.start()
+        session = self.start(self.short_script, SHORT_BREAK_LINE)
         self.assert_whole(session, "short", SHORT)
         response = session.command("detach")
         self.assertEqual(response.get("status"), "stopped", ET.tostring(response))

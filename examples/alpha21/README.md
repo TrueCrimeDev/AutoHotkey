@@ -22,7 +22,7 @@ The `#Module` / `#Import` system received major improvements:
 | **Error detection** | Repeated `#Module` via `#Include` and hotkey-before-`#Module` are now errors |
 | **Removed `Import` statement** | Only the `#Import` directive remains (not the bare `Import` keyword) |
 | **`#Import "file:mod"`** | Import a specific named module from a multi-module file |
-| **Early initialization** | Every module still runs at startup, in reverse order of creation, before `__Main`'s auto-execute section (even a module nothing imports); a first reference to a module's name only runs that module earlier (upstream design, `source/script.cpp` `Script::AutoExecSection`) |
+| **Early initialization** | Every module still runs at startup, in reverse order of creation, before `__Main`'s auto-execute section (even a module nothing imports); a first reference to a module's name only runs that module earlier (upstream design, `source/script.cpp` `Script::AutoExecSection`). Alpha.41 changed the order: `__Main` first, imported modules before their importer, the rest after `__Main` in order of definition |
 | **Forward references** | `#Import` recognizes imported names regardless of declaration order |
 
 **Examples:**

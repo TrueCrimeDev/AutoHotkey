@@ -145,12 +145,13 @@ r := RunSnippet(Lines33("#Include " qaInc,
 FileDelete(qaInc)
 Assert.eq(r.code " " r.out, "0 main: String`ninclude: UnsetError`n", "#Requires in an #Include: the file's code only")
 
-; 9. Every module's body runs at startup, in reverse order of creation, and
-;    __Main (created first) runs last; an #Import does not reorder them.
-;    Upstream design since alpha.21 (Script::AutoExecSection), not lazy.
+; 9. Every module's body runs at startup, not lazily. Since alpha.41
+;    (116d32e1, e800b22a) __Main runs first and the sub-modules follow in
+;    order of definition; alpha.21-40 ran them in reverse order of creation
+;    with __Main last ("Gamma, Beta, Alpha, main").
 r := RunSnippet(Lines33("Print(`"main`")", "#Module Alpha", "Print(`"Alpha`")",
     "#Module Beta", "Print(`"Beta`")", "#Module Gamma", "#Import Alpha", "Print(`"Gamma`")"))
-Assert.eq(r.code " " r.out, "0 Gamma`nBeta`nAlpha`nmain`n", "module bodies run in reverse order of creation")
+Assert.eq(r.code " " r.out, "0 main`nAlpha`nBeta`nGamma`n", "module bodies run at startup, __Main first")
 
 Lines33(parts*) {
     out := ""

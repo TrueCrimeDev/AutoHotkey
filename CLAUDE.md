@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-A native AutoHotkey `2.1-alpha.40+Console` fork. The engine supplies shell
+A native AutoHotkey `2.1-alpha.41+Console` fork. The engine supplies shell
 commands, structured diagnostics, Eval, JSON, Inspect, ProcessPipe, source
 introspection, coverage, and an MCP server. The TypeScript debugger integrations
 under `debugger-tool/` are separate consumers of the engine's DBGp protocol.
@@ -451,17 +451,34 @@ DBGp commands: `run`, `step_into`, `step_over`, `breakpoint_set`, `property_get`
 
 ---
 
-# Current State & Open Items (updated 2026-12-07)
+# Current State & Open Items (updated 2026-12-21)
 
-- Target language version: `2.1-alpha.40+Console`, based on the upstream tag
-  `v2.1-alpha.40` (`9d0f7605`, released 2026-12-06), merged as `80957d1e`
-  (PR #43, branch `m1/upstream-alpha40`); the version string followed in
-  `adb06055`. Release notes for alpha.21-40 are
-  in `docs/alpha/`. How each alpha merged, the regressions it brought and
-  the fork's fixes are in WORKLOG Sessions 17-22 and 25.
+- Target language version: `2.1-alpha.41+Console`, based on the upstream tag
+  `v2.1-alpha.41` (`6b94344c`, released 2026-12-20), merged as `8e595dea`
+  (branch `m1/upstream-alpha41`). Alpha.40
+  (`9d0f7605`) came in as `80957d1e` (PR #43). Release notes for
+  alpha.21-41 are in `docs/alpha/`. How each alpha merged, the regressions
+  it brought and the fork's fixes are in WORKLOG Sessions 17-22, 25 and 26.
+- Since 2026-12-21 all four `bin/AutoHotkey{64,32}{,Console}.exe` are the
+  local MSVC build of alpha.41 (`c8bc9f83`); the alpha.40 four are kept as
+  `bin/*.61e6223f.bak`. mingw has no local toolchain, so only CI builds it.
+- Alpha.41 changed module startup: `__Main` runs first, an `#Import` runs
+  the imported module before the importing one (unless `*Lazy` or
+  `*NoRun`), sub-modules nothing imports run after `__Main` in order of
+  definition, and each sub-module runs in its own thread. Hotkey directives
+  and `#Hotstring` options apply only inside their own module. Upstream
+  replaced `ScriptModule::mPrev` with `mNext` from `mFirstModule`, which
+  the fork's `GetLine` and coverage now walk.
+- Local CMake builds leave whole-program optimization off, so editing one file
+  rebuilds in about a second. CI passes `-DAHK_LTO=ON` for the engines it tests
+  and publishes; do the same to reproduce a published engine. `--version` gets
+  its revision from `cmake/BuildRevision.cmake` on every build and says
+  `-dirty` as soon as a tracked file differs from the commit (before
+  2026-12-21 an unstaged edit still reported a clean one).
 - Always verify the actual executable's `--version` and hash; `bin/` may be
-  stale. Since 2026-12-07 all four `bin/AutoHotkey{64,32}{,Console}.exe` are
-  the local MSVC build of `adb06055` (alpha.40). The only older engines kept
+  stale. Since 2026-12-08 all four `bin/AutoHotkey{64,32}{,Console}.exe` are
+  the local MSVC build of `61e6223f` (alpha.40 with PR #44's fixes). The
+  previous four are kept as `bin/*.adb06055.bak`; the older engines kept
   are x64 pairs: `bin/*.7d6bc796.bak` (alpha.39 with the fork's 2026-11-16
   work), `bin/*.be8ecff3.bak` (before `/Headless` dialogs and `eval`),
   `bin/*.560b1f7e.bak` (alpha.39 as merged) and `bin/*.a6763d81.bak`
@@ -490,7 +507,8 @@ DBGp commands: `run`, `step_into`, `step_over`, `breakpoint_set`, `property_get`
   Harness is an explicit optional target. CI gates Console for MSVC x64,
   MSVC Win32, and mingw x64, then publishes tag releases and checksums.
 - `qa/` is the subprocess regression suite; `tests/run_console_gate.py ENGINE`
-  is the aggregate boundary. Use an explicit engine path from `BUILD.md`.
+  is the aggregate boundary. Both run in parallel (about 10 s here): `--jobs 1`
+  with `AHK_QA_JOBS=1` runs them one at a time to diagnose a failure. Use an explicit engine path from `BUILD.md`.
   `AHK_QA_JUNIT=<path>` makes `qa/run.ahk` write JUnit XML (one testsuite per
   file, one testcase per assertion), as `AHK_TEST_JUNIT` does for
   `tests/Test.ahk` suites; `qa/README.md` gives the shape. A relative path
@@ -535,7 +553,8 @@ Open items:
   Print copy of that example on `f14d74270a2b` runs `NeverUsed`, `Formatter`,
   `Logger`, then `__Main`). Rechecked on alpha.39: module bodies run in
   reverse order of creation, `__Main` last, and an `#Import` does not
-  reorder them.
+  reorder them. Alpha.41 changed the order (`__Main` first; see above);
+  modules still all run at startup, and section 9 pins the new order.
 - [x] FIXED 2026-11-16 (`ac51392e`): `/Headless` did not suppress `MsgBox`,
   `InputBox`, `FileSelect` or `DirSelect`. Each now answers as Enter would
   (Cancel for the file dialogs) and reports through
@@ -590,7 +609,7 @@ skipped, as on any non-tag run) and are marked [x] below with how they were veri
 - [ ] `DebuggerJsonEscape` and the hand-built record in `ReportContinuingWithoutDebugger` (`source/Debugger.cpp:2487`, `:2506`) duplicate `error.cpp`'s `EscapeJsonText` (`source/error.cpp:238`) and its schema-2 diagnostic format, as `coverage.cpp`'s `AppendJsonString` and `ReportWriteFailure` do; the copies can drift if the schema changes (every field matches today). Fix: one shared warning-record helper in `error.cpp`.
 - [ ] `tests/test_debugger_fatal.py`'s guard only looks for the two notice strings in the engine file; the `SocketTransport::Connect` break has no unique string, so a build that kept the strings but reverted the break would pass the guard, open the Abort/Retry/Ignore box and be killed at the 20-s deadline. The suite also has no no-flags refused case and no `/Debug=stdio` EOF case (both checked by hand), and `tests/run_console_gate.py:48` turns a skip into a failure only when `CI` is `true` in any case, so `CI=1` still allows the skip (GitHub Actions sets `true`).
 - [x] FIXED 2026-10-09 (roadmap C3): the uncaught-exception `Script::ShowError` overload (`source/error.cpp:1775`) passed `TokenToString(t)` (Extra, else Message) to `GetLine` instead of `file`, so the report and `--diag=json` named the throw line, not `Error.Line` (created on line 3, thrown on line 6: reported as 6, `OnError` sees 3; fork-only, from lexikos' linecontext commit `d8217d1a`), and `t` was uninitialized when the thrown object had own `File` and nonzero `Line` but neither `Message` nor `Extra`, so `throw {File: A_LineFile, Line: 1}` on any line but the first exited 0xC0000409 with no report. `ShowError` now calls `GetLine(file, line_no, aLine)` directly (its own duplicate file-index loop is gone; `GetLine` keeps the throw site when the file or line is not loaded). Verified: `tests/test_runtime_regressions.py` `test_uncaught_*` (3 tests; the first two fail on the before engine `d9fd14ac`); probes for a missing file, a line past the end, no `File`, a dynamic `File` getter that throws, `throw 42` and `throw "text"` all exit 10 with the throw line. `updates.md` §23.
-- [x] FIXED 2026-10-09 (`6690ba29`, `m1/diag-buffer`): headless error reports truncated silently: the text report was cut at `DIAG_JSON_BUF_SIZE`-1 = 87298 chars, mid-message and without `Specifically:`, source or stack, and `--diag=json` capped `message`/`extra` at 16384 chars each. `FormatDiagJson` (`source/error.cpp`) now builds the record on a `std::wstring`, the text report goes through `FormatStdErrText` (a heap buffer sized from the message and Extra), and the `/StdErrFile` tee no longer `_alloca`s the converted record; `DIAG_JSON_BUF_SIZE` is gone. The `stack` field keeps `Error.Stack`'s `SCRIPT_STACK_BUF_SIZE` cap (2048 chars, `... N more`). Verified: five new `tests/test_runtime_regressions.py` cases (300 KB message, 100 KB Extra, 120-deep stack, text report, `/StdErrFile` mirror) fail on `d9fd14ac` and pass after; 40 short-record BEFORE/AFTER cases (runtime, parse, `check`, `#Warn StdOut`, escapes, 50-deep stack, text and JSON) are byte-identical. Not changed: a 500-deep recursion still hits the C stack (`Function recursion limit exceeded.`, exit 11) at about 340 frames on this CMake build, which sets no linker stack reserve.
+- [x] FIXED 2026-10-09 (`6690ba29`, `m1/diag-buffer`): headless error reports truncated silently: the text report was cut at `DIAG_JSON_BUF_SIZE`-1 = 87298 chars, mid-message and without `Specifically:`, source or stack, and `--diag=json` capped `message`/`extra` at 16384 chars each. `FormatDiagJson` (`source/error.cpp`) now builds the record on a `std::wstring`, the text report goes through `FormatStdErrText` (a heap buffer sized from the message and Extra), and the `/StdErrFile` tee no longer `_alloca`s the converted record; `DIAG_JSON_BUF_SIZE` is gone. The `stack` field keeps `Error.Stack`'s `SCRIPT_STACK_BUF_SIZE` cap (2048 chars, `... N more`). Verified: five new `tests/test_runtime_regressions.py` cases (300 KB message, 100 KB Extra, 120-deep stack, text report, `/StdErrFile` mirror) fail on `d9fd14ac` and pass after; 40 short-record BEFORE/AFTER cases (runtime, parse, `check`, `#Warn StdOut`, escapes, 50-deep stack, text and JSON) are byte-identical. Not changed: a 500-deep recursion still hits the C stack (`Function recursion limit exceeded.`, exit 11) at about 340 frames on this CMake build, which sets no linker stack reserve (links reserve 4 MB since 2026-12-21, and the limit is about 1,390 frames).
 - [x] FIXED 2026-11-16 (`cafc3c72`): the crash log wrote `Error.Stack` raw after `  Stack:` (unindented, CRLF). Each frame is now indented four spaces and ends in LF. Pinned by `tests/test_runtime_regressions.py` `test_crash_log_indents_stack_lines`.
 - [x] FIXED 2026-10-09 (roadmap Track C item 5): an `Eval` `SyntaxError` was built by hand (`source/console_eval.cpp`: own `Message`, `File` `_Eval`, `Line` 0, `Column` 0 only), so reading `What`, `Extra` or `Stack` threw `PropertyError`. `ConsoleEval::Evaluate` now rebuilds the parser's exception through `Line::CreateRuntimeException` with the `SyntaxError` prototype, so `Error.__New` fills `What` (`"Eval"`), `Extra` (the parser's token, e.g. `"+"` for `1 + + +`) and `Stack` as for any runtime error, then sets `File`, `Line` and `Column` to their documented values. Verified: `tests/test_eval.ahk` section I (fails `I.1 has What property` on the engine before the fix); `Check("1 +")` records and the REPL's `SyntaxError` output are unchanged.
 - [ ] An `Eval` assignment inside a function adds a local to it for good (`source/console_eval.cpp:28` parses in the caller's scope): a later call's `Eval("qq")` reports a *local* unset, and `Eval("gv := 5")` leaves global `gv` unchanged. Documented in `updates.md:107`-`120`; close as intended or change it.

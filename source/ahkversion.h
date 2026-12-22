@@ -4,11 +4,13 @@
 
 #define AHK_VER_MAJOR 2
 #define AHK_VER_MINOR 1
-#define AHK_VER_ALPHA 40
+#define AHK_VER_ALPHA 41
 #define AHK_VER_STRING_(n) #n
 #define AHK_VER_STRING(n) AHK_VER_STRING_(n)
 
 #ifndef RAW_AHK_VERSION
+	// "+Console" is build metadata, which version comparison ignores. With "-Console"
+	// this would sort below the upstream version it is based on.
 	#define RAW_AHK_VERSION AHK_VER_STRING(AHK_VER_MAJOR) "." AHK_VER_STRING(AHK_VER_MINOR) "-alpha." AHK_VER_STRING(AHK_VER_ALPHA) "+Console"
 #endif
 #ifdef RC_INVOKED

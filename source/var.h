@@ -895,7 +895,7 @@ public:
 	void operator delete[](void *aPtr) {}
 
 	ResultType SelfInitialize();
-	void SetImport(IObject *aModule, Var *aImported);
+	void SetImport(IObject *aModule, Var *aImported, bool aSelfInit);
 
 	bool CanSelfInitialize()
 	{
@@ -911,11 +911,6 @@ public:
 	bool IsUninitializedSelf()
 	{
 		return mAttrib & VAR_ATTRIB_UNINITIALIZED;
-	}
-
-	bool IsUninitializedAliasFor()
-	{
-		return mType == VAR_ALIAS && (mAliasFor->mAttrib & VAR_ATTRIB_UNINITIALIZED);
 	}
 
 	bool IsUninitialized()

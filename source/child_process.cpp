@@ -309,6 +309,13 @@ bool ChildProcess::HasExited()
 	return true;
 }
 
+void ChildProcess::WaitForExit(DWORD aTimeoutMs)
+{
+	if (mExited || !mProcess || !aTimeoutMs)
+		return;
+	WaitForSingleObject(mProcess, aTimeoutMs);
+}
+
 void ChildProcess::Terminate()
 {
 	if (!mProcess)
@@ -400,7 +407,19 @@ void RunChildCapture(LPCTSTR aCommandLine, LPCTSTR aWorkingDir, DWORD aTimeoutMs
 			break;
 		}
 		if (!got)
-			Sleep(drain_until ? 1 : 5);
+		{
+			ULONGLONG now = GetTickCount64();
+			if (drain_until)
+			{
+				if (now < drain_until)
+					Sleep(1);
+			}
+			else if (now < deadline)
+			{
+				ULONGLONG remain = deadline - now;
+				child.WaitForExit(remain > 5 ? 5 : (DWORD)remain);
+			}
+		}
 	}
 	aResult.exit_code = child.ExitCode();
 	aResult.out.swap(child.Out());

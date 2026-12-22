@@ -52,8 +52,10 @@ each one's exit code + stdout. Because each test is isolated:
 - `RunSnippet()` uses the same bounded process helper for nested assertions.
 
 Set `AHK_QA_TIMEOUT_MS` to an integer from 1 to 300000 to override the per-child
-timeout. Invalid settings fail the suite. The outer release gate additionally
-bounds each complete suite to 180 seconds.
+timeout. Set `AHK_QA_JOBS` to an integer from 1 to 64 to override the concurrent
+child worker count (default `min(CPUs, 12)`); output and JUnit ordering stay
+deterministic. Invalid settings fail the suite. The outer release gate
+additionally bounds each complete suite to 180 seconds.
 
 Set `AHK_QA_COVERAGE_DIR` to a directory and every child also gets
 `/Coverage=<dir>\<test>_<pid>_<n>.lcov`; the runner creates the directory

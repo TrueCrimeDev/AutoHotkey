@@ -1247,29 +1247,16 @@ void Object::CArrayItem(ResultToken &aResultToken, int aID, int aFlags, ExprToke
 
 	Object *item_class = si->native_type == MdType::Void ? si->pointed_class : nullptr;
 	ASSERT(si->native_type != MdType::Void || item_class);
+	ASSERT(si->size == si->item_size * si->item_count);
 
-	Object *pointed_proto = nullptr;
-	StructInfo *item_si = nullptr;
-	if (item_class)
-		if (auto proto = item_class->ClassGetPrototype())
-		{
-			ASSERT(proto->mFlags & StructInfoClosed);
-			item_si = proto->GetStructInfo();
-			if (item_si->pointed_class && !item_si->item_count)
-				pointed_proto = item_si->pointed_class->ClassGetPrototype();
-		}
-
-	size_t nested_size = item_si ? item_si->SizeWhenNested() : 0; // Private object size.
-	size_t item_size = si->size / si->item_count;  // Public struct size.
-	ASSERT(si->size == item_size * si->item_count);
-	// TODO: cache some of the above information in si->first_field ?
-
-	TypedProperty tp{ si->native_type,0,0, item_class, pointed_proto, (size_t)index * item_size, si->object_size + (size_t)index * nested_size };
+	TypedProperty tp{ si->native_type, 0, 0, item_class, si->item_pointed_proto,
+		(size_t)index * si->item_size, si->object_size + (size_t)index * si->item_nested_size };
 	if (IS_INVOKE_GET)
 		GetTypedValue(aResultToken, 0, tp);
 	else
 		SetTypedValue(aResultToken, 0, tp, *aParam[0]);
 	tp.class_object = nullptr;
+	tp.pointed_proto = nullptr;
 }
 
 
@@ -1509,7 +1496,7 @@ bool Array::Append(ExprTokenType &aValue)
 {
 	if (mLength == MaxIndex || !EnsureCapacity(mLength + 1))
 		return false;
-	if (!OnInsert(mLength, 1))
+	if ((mFlags & ArrayHasHooks) && !OnInsert(mLength, 1))
 		return false;
 	auto &item = mItem[mLength++];
 	item.Minit();
@@ -2323,9 +2310,15 @@ Object::StructInfo *Object::CloseStructInfo()
 			if (item_si.kind != StructKind::Array)
 				si.native_type = item_si.native_type;
 			if (si.native_type == MdType::Void)
-				si.nested_object_size = si.item_count * item_si.SizeWhenNested();
+			{
+				si.item_nested_size = item_si.SizeWhenNested();
+				si.nested_object_size = si.item_count * si.item_nested_size;
+				if (item_si.pointed_class && !item_si.item_count)
+					si.item_pointed_proto = item_si.pointed_class->ClassGetPrototype();
+			}
 			else
 				si.pointed_class = nullptr;
+			si.item_size = item_si.size;
 			struct_size = si.item_count * item_si.size;
 			si.align = item_si.align;
 		}
@@ -2336,7 +2329,10 @@ Object::StructInfo *Object::CloseStructInfo()
 		si.align = bsi.align;
 		si.nested_object_size = bsi.nested_object_size;
 		si.item_count = bsi.item_count;
+		si.item_size = bsi.item_size;
+		si.item_nested_size = bsi.item_nested_size;
 		si.pointed_class = bsi.pointed_class;
+		si.item_pointed_proto = bsi.item_pointed_proto;
 		// Inherit struct kind, but revert Ptr and Number to Struct to support __new/__delete/__value
 		// (native_type is Void for a subclass, so a Number subclass is not converted directly).
 		kind = bsi.kind == StructKind::Ptr || bsi.kind == StructKind::Number ? StructKind::Struct : bsi.kind;
@@ -3117,7 +3113,7 @@ ResultType Array::InsertAt(index_t aIndex, TokenT aValue[], index_t aCount)
 
 	if (!EnsureCapacity(mLength + aCount))
 		return FAIL;
-	if (!OnInsert(aIndex, aCount))
+	if ((mFlags & ArrayHasHooks) && !OnInsert(aIndex, aCount))
 		return FAIL;
 
 	if (aIndex < mLength)
@@ -3139,7 +3135,8 @@ template ResultType Array::InsertAt(index_t, ExprTokenType [], index_t);
 void Array::RemoveAt(index_t aIndex, index_t aCount)
 {
 	ASSERT(aIndex + aCount <= mLength);
-	OnRemove(aIndex, aCount);
+	if (mFlags & ArrayHasHooks)
+		OnRemove(aIndex, aCount);
 
 	for (index_t i = 0; i < aCount; ++i)
 	{
@@ -3161,7 +3158,7 @@ ResultType Array::SetLength(index_t aNewLength)
 	}
 	if (aNewLength > mCapacity && !SetCapacity(aNewLength))
 		return FAIL;
-	if (!OnInsert(mLength, aNewLength - mLength))
+	if ((mFlags & ArrayHasHooks) && !OnInsert(mLength, aNewLength - mLength))
 		return FAIL;
 	for (index_t i = mLength; i < aNewLength; ++i)
 	{
@@ -3257,7 +3254,8 @@ void Array::Invoke(ResultToken &aResultToken, int aID, int aFlags, ExprTokenType
 		auto &item = mItem[index];
 		if (IS_INVOKE_SET)
 		{
-			OnSet(index);
+			if (mFlags & ArrayHasHooks)
+				OnSet(index);
 			if (!item.Assign(*aParam[0]))
 				_o_throw_oom;
 			return;
@@ -3366,7 +3364,8 @@ void Array::Invoke(ResultToken &aResultToken, int aID, int aFlags, ExprTokenType
 			break;
 		mItem[index].ReturnMove(aResultToken);
 		mItem[index].AssignMissing();
-		OnSet(index);
+		if (mFlags & ArrayHasHooks)
+			OnSet(index);
 		_o_return_retval;
 	}
 

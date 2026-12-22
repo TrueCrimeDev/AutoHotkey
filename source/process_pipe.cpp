@@ -155,6 +155,8 @@ FResult ProcessPipe::Kill()
 
 bool ProcessPipe::LineReady()
 {
+	// A long line may span many pumps. Search only newly arrived text, including
+	// when a timeout interrupted a previous ReadLine().
 	const auto &out = mChild.Out();
 	size_t nl = out.find(L'\n', mScanPos);
 	mScanPos = nl == std::wstring::npos ? out.size() : nl;

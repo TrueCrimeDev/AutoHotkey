@@ -1,6 +1,4 @@
 ﻿#include "stdafx.h"
-#include "KuString.h"
-#include "StringConv.h"
 #include "util.h"
 
 #ifdef _WIN32

@@ -1230,3 +1230,91 @@ unlogged loop session between 3 and now.)
   (MSVC x64 and Win32, mingw x64, the first build of the `x64stub.s` port),
   test and debugger-clients job; release and badge skipped, as on any
   non-tag run.
+
+### Session 26 (2026-12-21) — upstream v2.1-alpha.41 merge
+
+- Merged the `v2.1-alpha.41` tag (`6b94344c`, released 2026-12-20) on
+  `m1/upstream-alpha41` as `8e595dea`, branched from `alpha` at `61e6223f`
+  in a separate worktree (`AutoHotkey-wt-alpha41`): 16 commits after
+  alpha.40, including the v2.0.34 merge and v2.0.35's four fixes. Not
+  pushed.
+- Left out: the `help` and `packaging/content/UX` submodule bumps and
+  upstream's README changes. No new source file and nothing under
+  `source/libx64call`, so CMake and `x64stub.s` are unchanged.
+- Conflicts: `hotkey.cpp` keeps `FR_FAIL` in `BIF_Hotstring` (`d5a83a86`;
+  upstream still returns `FAIL`) with upstream's
+  `ParseOptions(name, Defaults().HS)`; `script.h` keeps both sides.
+- Upstream replaced `ScriptModule::mPrev` with `mNext` from
+  `mFirstModule`. `Script::GetLine` (`error.cpp`) and coverage's line
+  collection walk it forward; `LastModule()` became `FirstModule()`.
+- Probed each changelog item on `61e6223f` (`bin/`) and the merge build.
+  Startup order went from `Gamma, Beta, Alpha, main` to
+  `main, Alpha, Beta, Gamma`; an `#Import` runs the imported module before
+  the importer; `*Lazy` and `*NoRun` are "Invalid import" on alpha.40; a
+  sub-module's `DetectHiddenWindows`/`SetTitleMatchMode` no longer reach
+  `__Main`; `Mod(-0x8000000000000000, -1)` is 0 (was exit 11, 0xC0000095);
+  `FileGetSize`/`FileGetTime` throw `ValueError` on a wildcard. A file
+  opened with `w-rwd` already reported `FileExist`/`FileGetAttrib` "A" on
+  alpha.40, so the locked-file fixes are not pinned.
+- `qa/tests/test_alpha41.ahk` (8 sections, 10 asserts; 9 fail on
+  `61e6223f` from a copy with `#Requires` lowered). `test_alpha33.ahk`
+  section 9 and `test_alpha40.ahk` section 2 pinned the old order and were
+  the gate's only two failures on the merge build (17/18, qa 1072 passed
+  and 2 failed); section 9 has the new order and section 2 imports with
+  `*Lazy` so the reference still runs the module.
+- A sub-module body now runs in its own thread after `__Main`. Probed on
+  both engines: an uncaught error there exits 10 at its own line (`run`,
+  `test`, `--diag=json`), `ExitApp(3)` exits 3, and `--coverage=` records
+  every sub-module line. No difference but `main` printing first.
+- Final, MSVC x64: gate 18/18, qa 1084/1084 across 24 files, `check_all`
+  122/122. Win32 (built from `45e56917`): gate 18/18, qa 1083/1083. Hook
+  tests 171/171 on the new `bin/`. Not run: mingw, `conformance_native.py`.
+- All four `bin/` engines replaced with these builds; the alpha.40 four are
+  `bin/*.61e6223f.bak`.
+- `c8bc9f83`: the exe's numeric file version (`AHK_VERSION_N`) still said
+  2.1.0.38, as it had since the alpha.38 bump, because the later bumps
+  changed only the version string. It is 2.1.0.41 now. Rebuilt x64 and Win32
+  from it (gate 18/18 on both, qa 1084/1084 and 1083/1083) and put those
+  four in `bin/`.
+- Version string to `2.1-alpha.41+Console` in the same files as `adb06055`;
+  `docs/alpha/v2.1-alpha.41.md` added, and the alpha.21 note and example
+  say that alpha.41 changed the order they describe.
+- Built MSVC x64 only (VS 2022 Build Tools 14.44, CMake/Ninja) into the
+  worktree's `out/msvc/x64/`. `bin/` not touched; Win32 and mingw not
+  built.
+
+### Session 27 (2026-12-21) — engine speed and build changes
+
+- `m1/build-and-runtime-speed`, on top of the alpha.41 merge and PR #45,
+  commits the work that had been uncommitted in the main checkout since
+  2026-12-12 and adds the build fixes below. Left uncommitted there: the draft
+  `docs/plans/2026-11-17-lean-console-core.md` and a personal
+  `tools/AutoHotkey.code-workspace`.
+- **Bug found while reviewing it**: compiling a pattern on its second use made
+  `(a|b)*c` on 1,500 characters match once and then throw `Error` -27
+  (`PCRE_ERROR_JIT_STACKLIMIT`), because JIT code has a 32 KB stack.
+  `RegExExec` retries such a match in the interpreter, and patterns with
+  callouts are no longer compiled, so a retry cannot call the script twice.
+  Pinned by `qa/tests/test_regex_jit.ahk` (8 of 15 asserts fail without it).
+- The other engine changes were compared with the alpha.41 engine on 360
+  generated scripts (string, array and JSON operations; 127,000 output lines)
+  and on the LCOV reports of five suites. No differences.
+- **`MdFunc.cpp` was 12 of the 13 seconds of a full build**: `EVAL` in
+  `source/map.h` rescanned each of the BIF table's argument lists 2,187 times.
+  `EVAL4` gives byte-identical objects (x64 and Win32, both MSVC
+  preprocessors).
+- **LTO** (`AHK_LTO`) is an option now, off by default. As first written it was
+  always on, which made local builds slower than before: 18.7 s full and 9.4 s
+  after one edit, against 13.4 s and 1.9 s on `alpha` and 5.6 s and 0.9 s now
+  (24 threads). It gains about 3% at run time. On four cores, as in CI, a full
+  build went from 43.5 s to 21 s without LTO and 28 s with it.
+- **Revision**: an engine built from edited, unstaged source reported a clean
+  commit. `cmake/BuildRevision.cmake` runs on every build instead of at
+  configure time; `tests/test_ci_tools.py` covers it.
+- **Stack**: links reserve 4 MB. Script recursion reaches about 1,390 frames
+  instead of 340.
+- Measured and not done: delay-loading eleven system DLLs saves 2 ms of a
+  30 ms start.
+- Verified: gate 18/18 on x64 with and without LTO and on Win32 (qa 1452/1452,
+  1452/1452 and 1451/1451 across 25 files), `check_all` 124/124,
+  `conformance_native.py` 60/60, and the TypeScript client tests.

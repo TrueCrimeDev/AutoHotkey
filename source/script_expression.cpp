@@ -248,7 +248,7 @@ LPTSTR Line::ExpandExpression(int aArgIndex, ResultType &aResult, ResultToken *a
 					this_token.SetValue(result, result_length);
 					goto push_this_token;
 				} // end if (reading a var of type VAR_VIRTUAL)
-				if (this_token.var->IsUninitializedSelf() || this_token.var->IsUninitializedAliasFor())
+				if (this_token.var->IsUninitializedSelf() || this_token.var->IsUninitialized())
 				{
 					if (this_token.var->CanSelfInitialize())
 					{
@@ -1097,8 +1097,10 @@ LPTSTR Line::ExpandExpression(int aArgIndex, ResultType &aResult, ResultToken *a
 							// MUST DO THE ABOVE CHECK because the next section further below might free the
 							// destination memory before doing the operation. Thus, if the destination is the
 							// same as one of the sources, freeing it beforehand would obviously be a problem.
-							if (temp_var->AppendIfRoom(right_string, (VarSizeType)right_length))
+							if (temp_var->Type() == VAR_NORMAL && !temp_var->IsObject())
 							{
+								if (!temp_var->Append(right_string, (VarSizeType)right_length))
+									goto abort;
 								if (done_and_have_an_output_var) // Fix for v1.0.48: Checking "temp_var == output_var" would not be enough for cases like v := (v := v . "a") . "b"
 									goto normal_end_skip_output_var; // Nothing more to do because it has even taken care of output_var already.
 								else // temp_var is from look-ahead to a future assignment.
@@ -1108,7 +1110,7 @@ LPTSTR Line::ExpandExpression(int aArgIndex, ResultType &aResult, ResultToken *a
 									goto push_this_token;
 								}
 							}
-							//else no optimizations are possible because: 1) No room; 2) The overlap between the
+							//else no optimizations are possible because: 1) Non-normal var; 2) The overlap between the
 							// source and dest requires temporary memory.  So fall through to the slower method.
 						}
 						else if (result != right_string) // No overlap between the two sources and dest.

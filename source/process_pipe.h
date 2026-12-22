@@ -8,7 +8,8 @@
 class ProcessPipe : public Object
 {
 	ChildProcess mChild;
-	size_t mReadPos = 0, mScanPos = 0;
+	size_t mReadPos = 0; // Text before this has been returned to the script.
+	size_t mScanPos = 0; // First newline, or the end of the text already searched for one.
 
 	FResult WaitFor(optl<double> aTimeout, bool (ProcessPipe::*aDone)());
 	void ConsumeOutput(size_t aNext);
