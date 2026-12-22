@@ -580,6 +580,10 @@ cmake --build build_msvc_x64 --target AutoHotkey64Console AutoHotkey64 --paralle
 python tests/run_console_gate.py out/msvc/x64/AutoHotkey64Console.exe
 ```
 
+Add `-DAHK_LTO=ON` to the configure command for the whole-program optimization
+that CI uses for published engines. It is off by default because it adds
+several seconds to every link.
+
 Win32 uses an x86 developer prompt, its own build and output directories, and
 the targets `AutoHotkey32Console` and `AutoHotkey32`. `/Zc:preprocessor`
 (required by `__VA_OPT__` in `script_func_impl.h`) is set in both
@@ -1269,3 +1273,37 @@ Upstream answers `eval` with error 4 (unimplemented command). Tests:
   ran the script), and it prints one notice, not two.
 - **Crash log**: each `Error.Stack` line is indented under `  Stack:` and ends
   in LF; the stack was written raw, unindented and CRLF-terminated.
+
+## 28. Engine speed, stack size and build changes (2026-12-21)
+
+Behaviour is unchanged unless noted. Times are against the alpha.41 merge build
+on one machine; `tools/bench_runtime.ahk` repeats the JSON and pipe cases.
+
+| Case | Time saved |
+|---|---|
+| `JSON.Validate` on numbers | 64-82% |
+| `JSON.Parse` | 11% (floats) to 42% (integers) |
+| Building a long string with `.=` or `x := x . y` | 55-60% |
+| `RegExMatch` with the same pattern in a loop | 31-36% |
+| `ProcessPipe.ReadLine` of one 32 MB line | 70% |
+
+- **Recursion**: CMake builds reserve the 4 MB stack that the Visual Studio
+  project always had. A script function can call itself about 1,390 deep, up
+  from 340. A regex that recurses too deeply raises an `Error` whose `Extra` is
+  `-21` instead of ending the process with exit code 11, and it can match about
+  3.5 times as much text before that.
+- **Regular expressions** are JIT-compiled the second time a pattern is used.
+  JIT code has a 32 KB stack; a match that needs more runs in the interpreter,
+  so the second use of a pattern accepts whatever the first did. Patterns with
+  callouts are never compiled. `qa/tests/test_regex_jit.ahk` pins this.
+- **Memory**: a variable built up with `.=` may hold up to twice the memory its
+  text needs (1.5 times above 16 MB). Assigning it to another variable copies
+  only the text.
+- **Native MCP `workspace_symbols`** skips `.git`, `node_modules`, `CMakeFiles`
+  and `__pycache__`.
+- **`--version`** adds `-dirty` as soon as a tracked file differs from the
+  commit. The revision used to be read only when CMake configured, so an engine
+  built from edited but unstaged source named a clean commit.
+- **Test runners** work in parallel: `tests/run_console_gate.py --jobs N`
+  (`AHK_GATE_JOBS`), `tools/check_all.py --jobs N` (`AHK_CHECK_JOBS`), and
+  `AHK_QA_JOBS` for `qa/run.ahk`. Set them to 1 to diagnose a failure.

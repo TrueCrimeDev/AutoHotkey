@@ -1282,3 +1282,39 @@ unlogged loop session between 3 and now.)
 - Built MSVC x64 only (VS 2022 Build Tools 14.44, CMake/Ninja) into the
   worktree's `out/msvc/x64/`. `bin/` not touched; Win32 and mingw not
   built.
+
+### Session 27 (2026-12-21) — engine speed and build changes
+
+- `m1/build-and-runtime-speed`, on top of the alpha.41 merge and PR #45,
+  commits the work that had been uncommitted in the main checkout since
+  2026-12-12 and adds the build fixes below. Left uncommitted there: the draft
+  `docs/plans/2026-11-17-lean-console-core.md` and a personal
+  `tools/AutoHotkey.code-workspace`.
+- **Bug found while reviewing it**: compiling a pattern on its second use made
+  `(a|b)*c` on 1,500 characters match once and then throw `Error` -27
+  (`PCRE_ERROR_JIT_STACKLIMIT`), because JIT code has a 32 KB stack.
+  `RegExExec` retries such a match in the interpreter, and patterns with
+  callouts are no longer compiled, so a retry cannot call the script twice.
+  Pinned by `qa/tests/test_regex_jit.ahk` (8 of 15 asserts fail without it).
+- The other engine changes were compared with the alpha.41 engine on 360
+  generated scripts (string, array and JSON operations; 127,000 output lines)
+  and on the LCOV reports of five suites. No differences.
+- **`MdFunc.cpp` was 12 of the 13 seconds of a full build**: `EVAL` in
+  `source/map.h` rescanned each of the BIF table's argument lists 2,187 times.
+  `EVAL4` gives byte-identical objects (x64 and Win32, both MSVC
+  preprocessors).
+- **LTO** (`AHK_LTO`) is an option now, off by default. As first written it was
+  always on, which made local builds slower than before: 18.7 s full and 9.4 s
+  after one edit, against 13.4 s and 1.9 s on `alpha` and 5.6 s and 0.9 s now
+  (24 threads). It gains about 3% at run time. On four cores, as in CI, a full
+  build went from 43.5 s to 21 s without LTO and 28 s with it.
+- **Revision**: an engine built from edited, unstaged source reported a clean
+  commit. `cmake/BuildRevision.cmake` runs on every build instead of at
+  configure time; `tests/test_ci_tools.py` covers it.
+- **Stack**: links reserve 4 MB. Script recursion reaches about 1,390 frames
+  instead of 340.
+- Measured and not done: delay-loading eleven system DLLs saves 2 ms of a
+  30 ms start.
+- Verified: gate 18/18 on x64 with and without LTO and on Win32 (qa 1452/1452,
+  1452/1452 and 1451/1451 across 25 files), `check_all` 124/124,
+  `conformance_native.py` 60/60, and the TypeScript client tests.
