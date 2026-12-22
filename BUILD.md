@@ -30,6 +30,11 @@ python tests/run_console_gate.py out/msvc/x64/AutoHotkey64Console.exe
 python tools/check_all.py out/msvc/x64/AutoHotkey64Console.exe
 ```
 
+These commands leave whole-program optimization off, so an edit to one file
+rebuilds in about a second. Add `-DAHK_LTO=ON` to the configure command to build
+as CI does for the engines it tests and publishes. Scripts then run a few percent
+faster, and each executable takes several seconds longer to link.
+
 Use a separate build directory, output directory, and x86 developer prompt for
 Win32; the targets are `AutoHotkey32Console` and `AutoHotkey32`. A Visual Studio
 CMake generator also works: configure with `-A x64` or `-A Win32` instead of
@@ -48,6 +53,12 @@ pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja
 cmake -S . -B build_mingw_x64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DAHK_OUTPUT_DIR=out/mingw/x64
 cmake --build build_mingw_x64 --target AutoHotkey64Console AutoHotkey64 --parallel 6
 ```
+
+With `-DAHK_LTO=ON`, GCC defaults to `-flto=auto`, which can link serially on
+Windows. To set the worker count per link, install `mingw-w64-x86_64-make`, export
+`MAKE=mingw32-make.exe` before the build, and add `-DAHK_MINGW_LTO_JOBS=2`
+to the configure command. This works with Ninja. CI splits the available
+processors between the GUI and Console links, which can run concurrently.
 
 From PowerShell, run the gate and syntax checker with
 `out/mingw/x64/AutoHotkey64Console.exe`. `build.bat` remains a convenience route
@@ -74,8 +85,9 @@ python tools/check_all.py $engine
 Get-FileHash -LiteralPath $engine -Algorithm SHA256
 ```
 
-`--version` reports source revision, compiler, and architecture. CMake appends
-`-dirty` when tracked source differs from HEAD; a dirty revision is not a complete
+`--version` reports source revision, compiler, and architecture. Every build
+reads the revision again (`cmake/BuildRevision.cmake`) and appends `-dirty` when a
+tracked file differs from HEAD, staged or not; a dirty revision is not a complete
 source manifest. A source archive without Git can supply
 `-DAHK_BUILD_REVISION=<revision>`; other build routes report `unknown` unless they
 define it. Treat the executable's checksum and gate results as part of a handoff.
@@ -87,8 +99,15 @@ an outer timeout to each suite. QA children use `/Headless` and a default
 `AHK_QA_JUNIT=<path>` makes the QA runner write a JUnit XML report, as
 `AHK_TEST_JUNIT` does for `tests/run.ahk`; a relative path resolves against the
 directory the engine was started from, not the script's directory.
-The gate's output is the current suite inventory, rather than a fixed count in
-this document.
+The gate and syntax checker accept `--jobs N` or `AHK_GATE_JOBS` and
+`AHK_CHECK_JOBS`, respectively. Set `AHK_QA_JOBS` to control nested QA workers.
+Use `--jobs 1` and `AHK_QA_JOBS=1` to diagnose a failure serially.
+
+For local performance comparisons run
+`& $engine /Headless /ErrorStdOut tools/bench_runtime.ahk`. It times fixed
+JSON workloads and a 32 MiB pipe read in milliseconds. Alternate Release
+builds on the same computer, discard warm-up runs and compare medians.
+The workflow checks correctness without enforcing machine-dependent timings.
 
 The bundled `bin/tree-sitter-ahk.dll` is x64 only. Copy it beside an isolated x64
 engine for grammar/AST operations. Win32 cannot load this grammar DLL; its engine
@@ -112,6 +131,15 @@ PowerShell 7 and Windows PowerShell 5.1 when available, with explicit UTF-8 for
 Unicode pipelines. Their native argument-quoting rules still differ.
 
 ## CI artifacts and releases
+
+Pushes, tags and manual builds run the full workflow. On pull requests a newer
+revision cancels the older run. `tools/ci_scope.py` compares the merge commit
+with the PR base. Documentation-only changes skip the compiler and debugger
+jobs. Changes limited to the JavaScript and TypeScript clients and documentation
+run the client checks. The separate Pages workflow checks website changes.
+Any `.ahk` file, unrecognized path, or missing diff selects the full build.
+Run the CI tooling tests locally with
+`python -m unittest discover -s tests -p test_ci_tools.py`.
 
 Each compiler job builds GUI and Console, syntax-checks scripts with its fresh
 Console, runs the aggregate gate, and uploads those binaries and SHA-256 files.

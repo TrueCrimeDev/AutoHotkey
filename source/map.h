@@ -34,15 +34,13 @@
 #define EVAL2(...) EVAL1(EVAL1(EVAL1(__VA_ARGS__)))
 #define EVAL3(...) EVAL2(EVAL2(EVAL2(__VA_ARGS__)))
 #define EVAL4(...) EVAL3(EVAL3(EVAL3(__VA_ARGS__)))
-#define EVAL5(...) EVAL4(EVAL4(EVAL4(__VA_ARGS__)))
 
-#ifdef _MSC_VER
-// MSVC needs more evaluations
-#define EVAL6(...) EVAL5(EVAL5(EVAL5(__VA_ARGS__)))
-#define EVAL(...)  EVAL6(EVAL6(__VA_ARGS__))
-#else
-#define EVAL(...)  EVAL5(__VA_ARGS__)
-#endif
+// Every level triples the number of rescans, and a list pays for all of them however short it is.
+// functions.h expands hundreds of lists, so this one line decides how long MdFunc.cpp takes to compile:
+// with the two extra levels that MSVC used to have here it was 12 of the 13 seconds of a full build.
+// This depth allows 122 items (23 with /Zc:preprocessor-, which no build of this fork uses).  The longest
+// list has 10, and MdFuncEntry::argtype has room for 23.  A list that is too long fails to compile.
+#define EVAL(...)  EVAL4(__VA_ARGS__)
 
 #define MAP_END(...)
 #define MAP_OUT

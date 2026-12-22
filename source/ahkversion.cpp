@@ -10,6 +10,9 @@ LPSTR AHK_VERSION = RAW_AHK_VERSION;
 LPTSTR T_AHK_VERSION = _T(RAW_AHK_VERSION);
 LPTSTR T_AHK_NAME_VERSION = T_AHK_NAME _T(" v") _T(RAW_AHK_VERSION);
 
+#ifdef AHK_BUILD_REVISION_HEADER // Written on every build; see cmake/BuildRevision.cmake.
+#include AHK_BUILD_REVISION_HEADER
+#endif
 #ifndef AHK_BUILD_REVISION
 #define AHK_BUILD_REVISION "unknown"
 #endif
