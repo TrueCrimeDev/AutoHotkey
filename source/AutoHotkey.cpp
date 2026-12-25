@@ -137,6 +137,8 @@ ResultType ParseCmdLineArgs(LPTSTR &script_filespec)
 			break;
 		else if (!_tcsnicmp(param, _T("/ErrorStdOut"), 12) && (param[12] == '\0' || param[12] == '='))
 			g_script.SetErrorStdOut(param[12] == '=' ? param + 13 : NULL);
+		else if (!_tcsicmp(param, _T("/NoErrorDialog")))
+			g_script.mNoErrorDialog = true;
 		else if (!_tcsicmp(param, _T("/include")))
 		{
 			++i; // Consume the next parameter too, because it's associated with this one.
@@ -201,6 +203,9 @@ ResultType ParseCmdLineArgs(LPTSTR &script_filespec)
 			break; // No more switches allowed after this point.
 		}
 	}
+
+	if (g_script.mNoErrorDialog && !g_script.mErrorStdOut) // /ErrorStdOut was omitted or had an invalid encoding.
+		g_script.SetErrorStdOut(NULL);
 	
 	// Pass any remaining args to the script via the A_Args array.
 	auto args = Array::FromArgV(__targv + i, __argc - i);

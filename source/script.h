@@ -2299,6 +2299,7 @@ public:
 	bool mIsRestart; // The app is restarting rather than starting from scratch.
 	bool mErrorStdOut; // true if load-time syntax errors should be sent to stdout vs. a MsgBox.
 	UINT mErrorStdOutCP;
+	bool mNoErrorDialog = false; // true if errors and warnings should be sent to stderr instead of the error dialog.
 	void SetErrorStdOut(LPTSTR aParam);
 	void PrintErrorStdOut(LPCTSTR aErrorText, int aLength = 0, LPCTSTR aFile = _T("*"));
 	void PrintErrorStdOut(LPCTSTR aErrorText, LPCTSTR aExtraInfo, FileIndexType aFileIndex, LineNumberType aLineNumber);

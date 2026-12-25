@@ -2034,7 +2034,10 @@ process_completed_line:
 					{
 						TCHAR msg_text[128];
 						sntprintf(msg_text, _countof(msg_text), _T("Note: The hotkey %s will not be active because it does not exist in the current keyboard layout."), static_cast<LPTSTR>(buf));
-						MsgBox(msg_text);
+						if (mNoErrorDialog)
+							PrintErrorStdOut(msg_text, _T(""), mCurrFileIndex, mCombinedLineNumber);
+						else
+							MsgBox(msg_text);
 					}
 				}
 				*cp = *HOTKEY_FLAG; // Undo the temp. termination above.

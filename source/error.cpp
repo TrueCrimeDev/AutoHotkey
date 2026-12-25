@@ -211,7 +211,7 @@ void Script::SetErrorStdOut(LPTSTR aParam)
 void Script::PrintErrorStdOut(LPCTSTR aErrorText, int aLength, LPCTSTR aFile)
 {
 #ifdef CONFIG_DEBUGGER
-	if (g_Debugger.OutputStdOut(aErrorText))
+	if (aFile[1] ? g_Debugger.OutputStdErr(aErrorText) : g_Debugger.OutputStdOut(aErrorText)) // "**" is stderr.
 		return;
 #endif
 	TextFile tf;
@@ -726,6 +726,22 @@ ResultType Script::ShowError(LPCTSTR aErrorText, ResultType aErrorType, LPCTSTR 
 		aErrorText = _T("");
 	if (!aExtraInfo)
 		aExtraInfo = _T("");
+
+	if (mNoErrorDialog)
+	{
+		TCHAR buf[LINE_SIZE * 2];
+		Line *line = aLine ? aLine : mCurrLine;
+		auto n = FormatStdErr(buf, _countof(buf), aErrorText, aExtraInfo
+			, line ? line->mFileIndex : mCurrFileIndex
+			, line ? line->mLineNumber : mCombinedLineNumber
+			, aErrorType == WARN);
+		PrintErrorStdOut(buf, n, _T("**"));
+		if (aErrorType != WARN)
+			mPendingExitCode = CRITICAL_ERROR; // Used if the script exits before ResumeUnderlyingThread() resets it.
+		if (aErrorType == CRITICAL_ERROR && mIsReadyToExecute)
+			ExitApp(EXIT_CRITICAL);
+		return FAIL; // As if the user dismissed the dialog.
+	}
 
 #ifdef CONFIG_DEBUGGER
 	if (g_Debugger.HasStdErrHook())
